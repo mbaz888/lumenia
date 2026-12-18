@@ -1,0 +1,288 @@
+# Diseño del firmware — Iluminación de edificios (ESP32-C3 SuperMini)
+
+Documento vivo con las decisiones técnicas adoptadas. Se amplía en cada hito.
+
+## 1. Hardware y asignación de GPIO
+
+Board: **ESP32C3-SUPERMINI M** (4 MB flash, USB CDC en GPIO18/19).
+Esquemático: `HW/Schematic_DCC_decoder_LEDs_ESP32.png`.
+
+| Pin | GPIO | Función firmware | Notas |
+|-----|------|------------------|-------|
+| 1 | GPIO5 | CN_LED2 (canal 2) | Cruce de pares compensado en firmware |
+| 2 | GPIO6 | CN_LED1 (canal 1) | |
+| 3 | GPIO7 | CN_LED4 (canal 4) | |
+| 4 | GPIO8 | CN_LED3 (canal 3) | Strapping |
+| 5 | GPIO9 | CN_LED6 (canal 6) | Strapping |
+| 6 | GPIO10 | CN_LED5 (canal 5) | |
+| 7 | GPIO20 | CN_LED8 (canal 8) | UART0 RX (no se usa UART0) |
+| 8 | GPIO21 | CN_LED7 (canal 7) | UART0 TX (no se usa UART0) |
+| 9 | GPIO0 | LED indicador rojo | Activo a nivel bajo (sink) |
+| 10, 11 | GPIO1, GPIO2 | No conectados | GPIO2 = strapping |
+| 12 | GPIO3 | Pulsador SW1 | A GND, pull-up interno, activo bajo |
+| 13 | GPIO4 | DCC_IN | Salida del optoacoplador TLP2361 (3,3 V) |
+| 14 | 3V3 | V33 | Alimentación del optoacoplador y circuito de entrada |
+| 15 | GND | GND | |
+| 16 | 5V | +5V | 78M05 desde VIN_12V |
+
+Polaridad de salidas LED: N-MOS low-side; **GPIO HIGH = LED encendido**
+(confirmado D1: el LED se alimenta desde +5 V y CN_LEDx pin 1 hunde corriente).
+
+Mapeo lógico: índice 0..7 = canal 1..8 = CN_LED1..CN_LED8. Tabla en
+`src/hardware.h` (`kChannelPins`).
+
+## 2. Configuración persistente (`lib/ilum_config`, `src/config_manager`)
+
+- Almacenamiento: NVS `Preferences`, namespace `ilum`, clave `cfg`,
+  un único blob binario `ilum::ConfigData` (56 bytes, versión 2).
+- Modos de enlace **excluyentes** (`linkMode`): `0 = DCC`, `1 = ESP-NOW`.
+- Campos: `magic` ("ILUM"), `version`, `size`, `linkMode`, `reserved`,
+  `dccBaseAddress` (modo DCC: dirección del canal 1; canal i = base + i,
+  rango 1..2037), `firstChannelId` (modo ESP-NOW: ID global del canal 1;
+  IDs first..first+7, rango 1..65528), `rootMac` (modo ESP-NOW: MAC unicast
+  del nodo root), 8 × `ChannelConfig` (`blinkPeriodMs` 100..60000,
+  `behavior` steady/blink), `crc32` (CRC-32). Canal de radio fijo:
+  `ilum::kRadioChannel = 1` (ya no es configurable).
+- Valores por defecto: modo DCC, base 1 (direcciones 1..8), `firstChannelId`
+  1, `rootMac` a ceros, parpadeo 1000 ms, comportamiento fijo.
+- `validate()` comprueba magic, versión, tamaño, CRC-32, campos de canal y los
+  campos del modo activo (DCC: `dccBaseAddress`; ESP-NOW: `rootMac` unicast y
+  `firstChannelId`). Una configuración almacenada inválida nunca se aplica: se
+  usan los valores por defecto en RAM y se pasa por el estado RECOVERY. Una
+  configuración v1 previa se detecta como versión no soportada y cae a
+  valores por defecto; al guardar desde la web se persiste en v2.
+- Primer arranque (sin clave en NVS): se guardan los valores por defecto una
+  única vez. Configuración corrupta: no se sobrescribe automáticamente.
+- Escritura solo explícita (`save()`) y se omite si el contenido no ha cambiado
+  respecto a la última copia persistida (evita desgaste de flash).
+
+## 3. Máquina de estados (`src/app_fsm`)
+
+```
+INIT ──(pulsador mantenido al arrancar)──> CONFIG
+  │
+  ├──(config NVS inválida)──> RECOVERY ──> NORMAL
+  └──(caso normal)──────────> NORMAL
+```
+
+- `CONFIG`: AP WiFi + WebServer activos (`web_server::begin`); DCC y ESP-NOW
+  siguen activos compartiendo el canal 1. Se sale reiniciando (botón de la web
+  o corte de alimentación). `configmode` (entorno de desarrollo) fuerza este
+  estado sin pulsar SW1.
+- `RECOVERY`: registra el aviso y pasa a `NORMAL` con los valores por defecto
+  activos en RAM.
+
+## 4. Diagnóstico (`src/diagnostics`)
+
+- Buffer circular estático de 24 eventos (`timeMs`, `sequence`, nivel, texto
+  de 60 caracteres). Sin asignación dinámica.
+- Salida en tiempo real por USB CDC y volcado completo en el arranque.
+- Contadores en `diagnostics::Stats` (DCC, ESP-NOW, configuración).
+- No seguro desde ISR: solo se llama desde `setup()`/`loop()`.
+
+## 5. Secuencia de arranque (`src/main.cpp`)
+
+1. `Serial.begin(115200)` (USB CDC, sin esperar al host).
+2. `hardware::begin()`: salidas LED apagadas, LED indicador apagado,
+   pulsador con pull-up, entrada DCC como input.
+3. `diagnostics::begin()`, cabecera de arranque y evento `[APP] Arranque`
+   (motivo de reset y heap).
+4. `config_manager::load()` y registro del resultado (valores por defecto
+   guardados en primer arranque).
+5. `hardware::detectConfigButtonAtBoot()` (antirrebote 50 ms, solo en
+   inicialización; `FORCE_CONFIG_MODE` en el entorno `configmode`).
+6. `lighting.begin()`: los 8 canales arrancan apagados.
+7. Transición inicial de la FSM; si CONFIG se inicia antes el AP y el
+   servidor web (`web_server::begin`, modo `WIFI_AP_STA`).
+8. `dcc_manager::begin()` y `espnow_manager::begin()` según `linkMode`
+   (excluyentes; ambos encolan en la misma `CommandQueue`).
+9. `bench_test::begin()` solo en entorno `bench`; volcado de diagnóstico;
+   `enableLoopWDT()` (watchdog de tarea).
+10. `loop()`: métrica de latencia; `dcc_manager::update()` y
+    `espnow_manager::update()`; vaciado de la cola hacia `LightingManager`;
+    `LightingManager::tick()` y aplicación de salidas a GPIO; transición
+    RECOVERY→NORMAL; `web_server::update()` en CONFIG; latido cada 5 s con
+    estado, DCC, ESP-NOW, heap libre/mínimo y `loopMax`.
+
+## 6. Control de iluminación (`lib/ilum_lighting`, integrado en `main`)
+
+- `LightingManager` es lógica pura (sin Arduino). Los módulos de comunicación
+  solo llamarán a `setCommand(canal, comando, origen, nowMs)`.
+- Comandos absolutos por canal: `kOff`, `kOn`, `kBlink`. Último comando gana;
+  cada comando guarda su `Source` (DCC, ESP-NOW, WEB, BENCH).
+- `kOn` aplica el comportamiento configurado del canal (`behavior`):
+  `kBehaviorSteady` → encendido fijo; `kBehaviorBlink` → parpadea con
+  `blinkPeriodMs`. `kBlink` fuerza parpadeo con `blinkPeriodMs`.
+- Parpadeo: fase encendida `[0, period/2)`, apagada `[period/2, period)`.
+  La fase se inicia al cambiar de comando; repetir el mismo comando no la
+  reinicia. Aritmética `uint32_t` segura ante desbordamiento de `millis()`.
+- `tick(nowMs)` calcula la máscara de salidas (bit i = canal i+1) sin bloquear;
+  `main` aplica solo los bits que cambian mediante `hardware::setChannel()`,
+  que incluye el cruce de pares del esquemático.
+- Puntos de extensión futuros (secuencias aleatorias, presencia, fundido):
+  ampliar `Command`/`evaluateOutput()` manteniendo `tick()`/`outputMask()`.
+- Entorno `bench`: `~/.platformio/penv/bin/pio run -e bench -t upload` carga
+  una secuencia automática de verificación en placa (todos OFF, todos ON,
+  canal 1..8 individualmente, todos BLINK). Solo para banco.
+
+## 7. Recepción DCC (`src/dcc_manager`, `lib/ilum_commands`)
+
+- Biblioteca: **NmraDcc** (mrrwa), fijada en `platformio.ini` al commit
+  `15e8eb50a878` de master. Motivo: la versión del registro PlatformIO (2.0.17)
+  es anterior, no ofrece `initEEPROM=false` ni `deInit()`, y no incluye la
+  corrección de cabecera de flash para ESP-IDF 5.5. Elegido frente a un
+  decodificador propio por ser una biblioteca consolidada con soporte ESP32
+  (`ExternalInterruptHandler` con `IRAM_ATTR`, `micros()`, filtro de flancos).
+- Configuración: `init(...)` con `FLAGS_DCC_ACCESSORY_DECODER |
+  FLAGS_OUTPUT_ADDRESS_MODE` (direcciones de salida 1..2044, una por canal) e
+  `initEEPROM=false`; los CVs viven en RAM mediante callbacks `notifyCV*`
+  (no se usa EEPROM/NVS de la biblioteca). Sin filtro `FLAGS_MY_ADDRESS_ONLY`:
+  el módulo comprueba si la dirección recibida pertenece a su rango.
+- Entrada: GPIO4 (optoacoplador TLP2361 a 3,3 V; reposo alto, pulsos activos). `dcc.pin(...)` +
+  `attachInterrupt(CHANGE)`. NmraDcc mide semibits de 35–82 µs (preámbulo) y
+  bits completos de 82–146 µs (datos), con soporte de zero-bit stretching.
+- Flujo de datos: `NmraDcc::process()` en `loop()` → callback
+  `notifyDccAccTurnoutOutput(Addr, Direction, OutputPower)` →
+  `commands::mapDccAccessory()` → `CommandQueue::push()` → main extrae en
+  `loop()` y llama a `LightingManager::setCommand(..., Source::kDcc)`.
+- Mapeo: dirección base (`dccBaseAddress`) = canal 1; canal i = base + i
+  (i = 0..7, base+7 <= 2044). Bit de activación (`OutputPower`) 1 = ON,
+  0 = OFF; `Direction` se ignora. Direcciones fuera de [base, base+7] se
+  ignoran.
+- Habilitar/deshabilitar: solo activo si `linkMode == kLinkModeDcc`; al pasar
+  a modo ESP-NOW se llama a `deInit(false)` (se desengancha la ISR).
+- Pérdida de señal: si pasan > 3000 ms sin tramas válidas se registra un
+  aviso y se marca la señal como ausente; el estado de iluminación se mantiene
+  (D7). Al volver se registra la restauración.
+- Cola de comandos (`lib/ilum_commands/command_queue`): SPSC circular estática
+  de 16 elementos con `std::atomic` release/acquire; un productor (DCC o
+  ESP-NOW) y consumidor en `loop()`. Cola llena → comando descartado y
+  contador `dccErrors`.
+- Limitaciones conocidas: `CONFIG_ARDUINO_ISR_IRAM` no está activo en la
+  plataforma, por lo que la ISR reside en flash y queda enmascarada durante
+  operaciones de flash (p. ej. escritura NVS al guardar configuración); pueden
+  perderse tramas DCC puntuales, que se recuperan con el siguiente preámbulo.
+  La carga de CPU estimada de la ISR (~17 k IRQ/s máx., pocos µs cada una) es
+  baja frente a 160 MHz.
+
+## 8. Nodo hijo ESP-NOW en malla en estrella con nodo root (`src/espnow_manager`, `lib/ilum_espnow`)
+
+- Solo activo si `linkMode == kLinkModeEspNow` (modos excluyentes). Este
+  dispositivo es un **nodo hijo**; el nodo root distribuye los comandos a
+  todos los hijos de la malla en estrella.
+- Protocolo v2 (detalle completo en `docs/PROTOCOLO.md`): trama de 12 bytes
+  `magic "IL"`, `version=2`, `type` (`0x01 SET_CHANNEL` root→hijos,
+  `0x02 ANNOUNCE` hijo→root, `0x03 GET_INFO` root→hijos, `0x04 HEARTBEAT`
+  hijo→root), `sequence`, `data[4]` y `crc16` (CCITT-FALSE sobre 10 bytes).
+  - `SET_CHANNEL`: `data[0..1]` = ID global de canal, `data[2]` = acción
+    (0=OFF, 1=ON, 2=BLINK).
+  - `ANNOUNCE` / `HEARTBEAT`: `data[0..1]` = `firstChannelId`,
+    `data[2]` = nº de canales (8).
+- Numeración: este nodo hijo controla los canales globales
+  `firstChannelId .. firstChannelId+7`; canal local i = ID - firstChannelId.
+  Los `SET_CHANNEL` para IDs de otros hijos se ignoran en silencio (permite
+  difusión global desde el root).
+- Autorización: solo se aceptan tramas cuya MAC origen sea `rootMac` (todos
+  los canales del root están permitidos; sin lista de peers ni máscaras).
+- Validación en `loop()` (no en el callback): tamaño → magic → versión → tipo
+  → CRC → payload → MAC == rootMac → ID dentro del rango del hijo.
+  Contadores: `espnowReceived`, `espnowRejected` (formato/CRC/cola llena/tipo
+  no esperado), `espnowUnauthorized` (MAC distinta del root),
+  `espnowAnnounces` y `espnowHeartbeats`. Logs de rechazo limitados a 1 cada 5 s.
+- Registro en la malla (ANNOUNCE): se envía al root por unicast (peer
+  registrado con `esp_now_add_peer`) al arrancar, al cambiar
+  `rootMac`/`firstChannelId` y tras un `GET_INFO` del root.
+- Estado vivo (HEARTBEAT): se envía al root cada 5 s
+  (`kHeartbeatIntervalMs`) mientras el modo ESP-NOW está activo, con la
+  numeración del hijo; el root puede detectar hijos caidos por ausencia de
+  latidos.
+- Callback `esp_now_recv_info_t` (IDF 5.x): solo copia MAC + hasta 16 bytes a
+  un `SpscRing<RawFrame, 8>` estático (`lib/ilum_commands/spsc_ring.h`);
+  `update()` drena, valida y encola `Command` en la `CommandQueue` compartida.
+- Radio: si WiFi no está iniciado, `WiFi.mode(WIFI_STA)` sin conexión; en
+  modo CONFIG se conserva el AP (`WIFI_AP_STA`) compartiendo el canal fijo
+  `ilum::kRadioChannel` (1) + `esp_now_init()` + `esp_now_register_recv_cb()`.
+  `stopReceiver()` no apaga WiFi si el AP sigue activo.
+- Inactividad: tras 60 s sin mensajes válidos del root se registra un aviso y
+  se conserva el estado de iluminación (D7); al volver la actividad se
+  registra.
+- Emisor de pruebas: `examples/espnow_sender/` (proyecto PlatformIO aparte,
+  reutiliza `espnow_protocol.h` vía `lib_extra_dirs`). Simula el nodo root:
+  muestra su MAC (para configurarla como `rootMac` en el nodo), recibe e
+  imprime los `ANNOUNCE` y envía la secuencia SET_CHANNEL IDs 1..8 ON, BLINK
+  + GET_INFO y OFF por broadcast en canal 1. Compilar/cargar:
+  `pio run -d examples/espnow_sender -t upload`.
+
+## 9. Configuración web y modo CONFIG (`src/web_server`, `src/web_ui.h`)
+
+- Se inicia solo en estado CONFIG (pulsador mantenido al arrancar). Punto de
+  acceso: SSID `ILUM-XXXX` (4 últimos dígitos hex de la MAC eFuse), WPA2 con
+  contraseña `ilum1234`, IP `192.168.4.1`, canal fijo `ilum::kRadioChannel`
+  (1) (`WiFi.mode(WIFI_AP_STA)` para coexistir con ESP-NOW en el mismo canal).
+- Interfaz: HTML+CSS+JS embebido en PROGMEM (`web_ui.h`), sin recursos
+  externos ni Internet; diseño móvil; sondeo de `/api/status` cada 2 s.
+  Muestra estado de los 8 LED, prueba manual ON/OFF/BLINK, estado de
+  comunicaciones (modo de enlace, DCC/ESP-NOW, contadores, anomalías, heap,
+  eventos), selector de modo de enlace **excluyente**:
+  - Modo DCC: solo dirección DCC base (los canales 1..8 muestran base..base+7).
+  - Modo ESP-NOW (nodo hijo): MAC del nodo root e ID del primer canal que
+    controla este nodo (los canales muestran IDs first..first+7; todos los
+    canales del root permitidos). La UI explica que es un nodo hijo de la
+    malla en estrella que se registra al arrancar y envía latidos.
+  Por canal: comportamiento (fijo/parpadeo) y periodo. Botones guardar,
+  restaurar predeterminados y reiniciar.
+- API (WebServer síncrono de arduino-esp32, atendido en `loop()`):
+  - `GET /` página; `GET /api/status` JSON completo (LED, comunicaciones,
+    configuración `linkMode/dccBaseAddress/firstChannelId/rootMac/channels`,
+    eventos).
+  - `POST /api/test?ch=1..8&state=on|off|blink` prueba manual
+    (`Source::kWeb`, no persiste).
+  - `POST /api/config` (form URL-encoded: `mode` 0/1, `base`, `rootmac`,
+    `firstchan`, `behN`, `perN`): parseo estricto, validación con
+    `ilum::validate` (400 con motivo si falla), guardado en NVS y aplicación
+    en caliente a DCC, ESP-NOW y Lighting (`applyConfig`), incluido el cambio
+    de modo (uno se detiene y el otro arranca). `configSaves` solo cuenta
+    escrituras efectivas.
+  - `POST /api/reset` restaura valores predeterminados (modo DCC, base 1),
+    guarda y aplica.
+  - `POST /api/reboot` responde y reinicia tras 250 ms (sin `delay()`),
+    saliendo del modo CONFIG.
+- El servidor solo responde en modo CONFIG; en modo NORMAL no hay AP.
+- La recepción DCC (ISR) y ESP-NOW (callback en tarea WiFi → anillo SPSC)
+  siguen activas durante las peticiones web. Como limitación conocida, la
+  escritura en NVS deshabilita la caché de flash unos milisegundos y puede
+  perder tramas DCC puntuales (la ISR no está en IRAM).
+
+## 10. Robustez y diagnóstico (H6)
+
+- Watchdog: al final de `setup()` se llama a `enableLoopWDT()`, que suscribe la
+  tarea de `loop()` al TWDT de ESP-IDF (configuracion de SDK: timeout 5 s,
+  `CONFIG_ESP_TASK_WDT_PANIC=y`, tarea idle no monitorizada). El loopTask de
+  Arduino alimenta el TWDT antes de cada `loop()`; un bloqueo > 5 s provoca
+  reinicio por `TASK_WDT`, visible en la cabecera de arranque y en el evento
+  `[APP] Arranque: reset ...`.
+- Sin esperas bloqueantes: DCC y ESP-NOW solo encolan; el servidor web atiende
+  una peticion por iteracion; el reinicio por web es diferido 250 ms.
+- Metricas continuas (`diagnostics::Stats`): `loopIterations` y `loopMaxUs`
+  (tiempo maximo entre entradas consecutivas de `loop()`), contadores de
+  comunicacion y configuracion. `ESP.getMinFreeHeap()` da el minimo historico
+  de heap. Todo visible en el latido serie (cada 5 s) y en `/api/status`/UI.
+- Revision de concurrencia: ISR DCC solo mide flancos; callback ESP-NOW (tarea
+  WiFi) solo copia a `SpscRing`; `Diagnostics` y los manejadores web solo se
+  ejecutan en `loop()`; ninguna estructura se comparte sin atomics/cola.
+- Errores de comunicacion (D7): DCC sin tramas > 3 s y ESP-NOW sin mensajes
+  > 60 s registran aviso y conservan el estado de iluminacion; al reanudarse
+  se registra la recuperacion. Fallos de inicializacion de radio (WiFi/ESP-NOW)
+  no apagan el AP de configuracion ni bloquean el resto de modulos.
+- Procedimiento de validacion y prueba de larga duracion: `docs/VALIDACION.md`.
+
+## 11. Herramientas
+
+- Compilar: `~/.platformio/penv/bin/pio run -e esp32c3`
+- Cargar: `~/.platformio/penv/bin/pio run -e esp32c3 -t upload`
+- Monitor USB CDC: `~/.platformio/penv/bin/pio device monitor -b 115200`
+- Pruebas host: `~/.platformio/penv/bin/pio test -e native`
+- Secuencia de banco de LEDs: `~/.platformio/penv/bin/pio run -e bench -t upload`
+- Modo CONFIG forzado (sin SW1): `~/.platformio/penv/bin/pio run -e configmode -t upload`
+- Emisor ESP-NOW root simulado: `~/.platformio/penv/bin/pio run -d examples/espnow_sender -t upload`
+- Base de compilación (IntelliSense): `~/.platformio/penv/bin/pio run -e esp32c3 -t compiledb`
