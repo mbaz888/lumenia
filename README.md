@@ -154,4 +154,3 @@ En Linux el usuario debe pertenecer al grupo `dialout`.
 - [`docs/PROTOCOLO.md`](docs/PROTOCOLO.md): protocolo ESP-NOW v2 root ↔ nodo hijo.
 - [`docs/VALIDACION.md`](docs/VALIDACION.md): procedimiento y matriz de pruebas
   en placa (T1–T32) incluida la prueba de larga duración.
-- [`CLAUDE.md`](CLAUDE.md): especificación del proyecto y estado del repositorio.
