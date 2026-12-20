@@ -15,7 +15,7 @@ static const char kWebUiHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Iluminación de edificios</title>
+<title>LumenVía — Iluminación de edificios</title>
 <style>
 :root{--bg:#f4f5f7;--fg:#1c2430;--card:#fff;--line:#d8dde5;--accent:#0b6bcb;--accent-fg:#fff;--ok:#1b8a3a;--err:#c62828;--muted:#5a6675}
 @media (prefers-color-scheme: dark){:root{--bg:#11161d;--fg:#e7edf3;--card:#1a222c;--line:#2c3846;--accent:#3d9bff;--accent-fg:#08121c;--ok:#4cc270;--err:#ff6b6b;--muted:#93a1b1}}
@@ -69,7 +69,7 @@ summary{cursor:pointer;font-size:.86rem}
 </head>
 <body>
 <header>
-  <h1>Iluminación de edificios</h1>
+  <h1>LumenVía <span class="sub">· Iluminación de edificios</span></h1>
   <span id="conn" class="pill">Conectando…</span>
 </header>
 <main>

@@ -1,8 +1,9 @@
-# Iluminación de edificios — firmware ESP32-C3 SuperMini
+# LumenVía — Iluminación ferroviaria (ESP32-C3 SuperMini)
 
-Firmware para controlar 8 canales de iluminación LED (edificios de una maqueta
-ferroviaria H0) mediante **DCC** o mediante **ESP-NOW** como nodo hijo de una
-malla en estrella, con modo de configuración web por WiFi.
+**LumenVía** es un firmware para controlar 8 canales de iluminación LED
+(edificios de una maqueta ferroviaria H0) mediante **DCC** o mediante
+**ESP-NOW** como nodo hijo de una malla en estrella, con modo de configuración
+web por WiFi, salida directa o tira WS2812B y actualización OTA.
 
 ## Características
 

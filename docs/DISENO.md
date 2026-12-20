@@ -1,4 +1,4 @@
-# Diseño del firmware — Iluminación de edificios (ESP32-C3 SuperMini)
+# LumenVía — Diseño del firmware (ESP32-C3 SuperMini)
 
 Documento vivo con las decisiones técnicas adoptadas. Se amplía en cada hito.
 

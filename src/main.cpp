@@ -1,6 +1,6 @@
 // ============================================================================
-// Iluminacion de edificios - firmware ESP32-C3 SuperMini
-// H5: DCC + ESP-NOW + iluminacion + configuracion web.
+// LumenVia - Iluminacion ferroviaria - firmware ESP32-C3 SuperMini
+// DCC + ESP-NOW (malla en estrella) + LEDs directos/WS2812B + web + OTA.
 //
 // main solo inicializa los modulos y coordina la maquina de estados y el
 // bucle principal:
@@ -83,8 +83,8 @@ void logBootBanner() {
 
   Serial.println();
   Serial.println(F("=================================================="));
-  Serial.println(F(" Iluminacion de edificios - ESP32-C3 SuperMini"));
-  Serial.println(F(" H5: DCC + ESP-NOW + iluminacion + web"));
+  Serial.println(F(" LumenVia - Iluminacion ferroviaria (ESP32-C3)"));
+  Serial.println(F(" DCC | ESP-NOW | Web | WS2812B | OTA"));
   Serial.println(F("=================================================="));
   Serial.printf("Modelo       : %s rev %d\n", ESP.getChipModel(),
                 ESP.getChipRevision());

@@ -1,4 +1,4 @@
-# Validación en placa — Iluminación de edificios (ESP32-C3 SuperMini)
+# LumenVía — Validación en placa (ESP32-C3 SuperMini)
 
 Procedimiento para las fases de integración (H6) y validación (Fase 6 / H7).
 Marcar cada prueba como OK / FALLO con observaciones.
