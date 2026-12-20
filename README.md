@@ -44,9 +44,11 @@ web por WiFi, salida directa o tira WS2812B y actualización OTA.
 ## Estructura del proyecto
 
 ```
-src/            aplicacion (main, hardware, led_output, config_manager,
-                diagnostics, app_fsm, dcc_manager, espnow_manager,
-                web_server, web_ui.h, bench_test)
+src/            implementacion de la aplicacion (main, hardware, led_output,
+                config_manager, diagnostics, app_fsm, dcc_manager,
+                espnow_manager, web_server, bench_test)
+include/        cabeceras de la aplicacion (hardware.h, led_output.h,
+                config_manager.h, web_server.h, web_ui.h, ...)
 lib/
   ilum_config/  modelo de configuracion v2, CRC y validacion (logica pura)
   ilum_lighting/LightingManager ON/OFF/BLINK (logica pura)

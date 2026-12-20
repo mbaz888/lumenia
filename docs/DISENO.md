@@ -30,7 +30,7 @@ Polaridad de salidas LED: N-MOS low-side; **GPIO HIGH = LED encendido**
 (confirmado D1: el LED se alimenta desde +5 V y CN_LEDx pin 1 hunde corriente).
 
 Mapeo lógico: índice 0..7 = canal 1..8 = CN_LED1..CN_LED8. Tabla en
-`src/hardware.h` (`kChannelPins`).
+`include/hardware.h` (`kChannelPins`).
 
 ## 2. Configuración persistente (`lib/ilum_config`, `src/config_manager`)
 
@@ -227,7 +227,7 @@ INIT ──(pulsador mantenido al arrancar)──> CONFIG
   + GET_INFO y OFF por broadcast en canal 1. Compilar/cargar:
   `pio run -d examples/espnow_sender -t upload`.
 
-## 9. Configuración web y modo CONFIG (`src/web_server`, `src/web_ui.h`)
+## 9. Configuración web y modo CONFIG (`src/web_server`, `include/web_ui.h`)
 
 - Se inicia solo en estado CONFIG (pulsador mantenido al arrancar). Punto de
   acceso: SSID `ILUM-XXXX` (4 últimos dígitos hex de la MAC eFuse), WPA2 con
