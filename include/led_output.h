@@ -1,10 +1,12 @@
 // ============================================================================
 // led_output.h - Etapa de salida seleccionable: LEDs directos o tira WS2812B
 //
-// Convierte la mascara de canales del LightingManager en senales fisicas:
-//   - kLedModeDirect: 8 salidas GPIO (MOSFET low-side, CN_LED1..CN_LED8).
-//   - kLedModeWs2812: tira WS2812B de 8 LEDs en GPIO1 (un LED por canal,
-//     blanco fijo); las salidas MOSFET directas permanecen apagadas.
+// Convierte el brillo (0..100 %) de los 8 canales en senales fisicas:
+//   - kLedModeDirect: PWM por software en los 8 GPIO (MOSFET low-side o
+//     ULN2803 open-collector, 200 Hz / 100 niveles). El ESP32-C3 solo tiene 6
+//     canales LEDC, por eso se usa un timer a 20 kHz con 100 pasos.
+//   - kLedModeWs2812: tira WS2812B de 8 LEDs en GPIO2 (un LED por canal,
+//     blanco fijo escalado por el brillo).
 // ============================================================================
 
 #pragma once
@@ -22,8 +24,8 @@ void begin(const ilum::ConfigData& cfg);
 // apaga la salida anterior, prepara la nueva y fuerza un refresco completo.
 void applyConfig(const ilum::ConfigData& cfg);
 
-// Refleja la mascara de canales encendidos (bit i = canal i+1) en la salida
-// activa. No escribe si la mascara y el modo no han cambiado.
-void applyMask(uint8_t mask);
+// Refleja el brillo de cada canal (valores 0..100 %) en la salida activa.
+// No escribe si los niveles y el modo no han cambiado.
+void applyLevels(const uint8_t levels[ilum::kChannelCount]);
 
 }  // namespace led_output

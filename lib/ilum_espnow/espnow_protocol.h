@@ -14,16 +14,30 @@
 //                  0x03 GET_INFO    (root -> hijos): pedir ANNOUNCE inmediato
 //                  0x04 HEARTBEAT   (hijo -> root): latido periodico de estado
 //                                   vivo (incluye la numeracion del nodo)
+//                  0x05 SET_BRIGHTNESS (root -> hijos): brillo 0..100 de un
+//                                   canal global
+//                  0x06 SEQ_CONTROL (root -> hijos): control de la secuencia
+//                                   (parar / iniciar / saltar a paso)
 //   4       2    sequence (contador del emisor, solo diagnostico)
 //   6       4    data[4] (segun type):
 //                  SET_CHANNEL: data[0..1] = ID global del canal (u16 LE)
 //                               data[2]    = accion 0=OFF, 1=ON, 2=BLINK
-//                               data[3]    = reservado (0)
+//                               data[3]    = override de fader (codigo)
+//                  SET_BRIGHTNESS: data[0..1] = ID global del canal (u16 LE)
+//                               data[2]    = brillo 0..100 (%)
+//                               data[3]    = override de fader (codigo)
+//                  SEQ_CONTROL: data[0]    = op 0=STOP, 1=START, 2=JUMP
+//                               data[1]    = paso 0..9 (para JUMP)
+//                               data[2..3] = 0
 //                  ANNOUNCE:    data[0..1] = firstChannelId (u16 LE)
 //                  HEARTBEAT:   data[2]    = channelCount (8)
 //                               data[3]    = reservado (0)
 //                  GET_INFO:    data[0..3] = 0
 //   10      2    crc16 (CRC-16/CCITT-FALSE sobre los 10 bytes anteriores)
+//
+// Codigo de override de fader (data[3] en SET_CHANNEL / SET_BRIGHTNESS):
+//   0 = usar fader configurado del canal; 1..254 = code*100 ms;
+//   255 = instantaneo (0 ms).
 //
 // Malla en estrella: el root distribuye los comandos a todos los nodos hijos.
 // Cada nodo hijo conoce la MAC del root (rootMac), se registra al arrancar y
@@ -47,10 +61,18 @@ constexpr uint8_t kMagic0 = 0x49;  // 'I'
 constexpr uint8_t kMagic1 = 0x4C;  // 'L'
 constexpr uint8_t kVersion = 2;
 
-constexpr uint8_t kTypeSetChannel = 0x01;  // root -> hijos
-constexpr uint8_t kTypeAnnounce = 0x02;    // hijo -> root (registro/numeracion)
-constexpr uint8_t kTypeGetInfo = 0x03;     // root -> hijos
-constexpr uint8_t kTypeHeartbeat = 0x04;   // hijo -> root (estado vivo)
+constexpr uint8_t kTypeSetChannel = 0x01;   // root -> hijos
+constexpr uint8_t kTypeAnnounce = 0x02;     // hijo -> root (registro/numeracion)
+constexpr uint8_t kTypeGetInfo = 0x03;      // root -> hijos
+constexpr uint8_t kTypeHeartbeat = 0x04;    // hijo -> root (estado vivo)
+constexpr uint8_t kTypeSetBrightness = 0x05;  // root -> hijos (brillo 0..100)
+constexpr uint8_t kTypeSeqControl = 0x06;   // root -> hijos (secuencia)
+
+enum SeqOp : uint8_t {
+  kSeqOpStop = 0,
+  kSeqOpStart = 1,
+  kSeqOpJump = 2,
+};
 
 // Acciones del protocolo; sus valores coinciden con lighting::Command.
 enum Action : uint8_t {
@@ -116,11 +138,31 @@ inline void initMessage(Message& msg, uint8_t type, uint16_t sequence) {
 }
 
 inline void buildSetChannel(Message& msg, uint16_t channelId, Action action,
-                            uint16_t sequence) {
+                            uint16_t sequence, uint8_t fadeCode = 0) {
   initMessage(msg, kTypeSetChannel, sequence);
   msg.data[0] = static_cast<uint8_t>(channelId & 0xFF);
   msg.data[1] = static_cast<uint8_t>((channelId >> 8) & 0xFF);
   msg.data[2] = static_cast<uint8_t>(action);
+  msg.data[3] = fadeCode;
+  finalize(msg);
+}
+
+inline void buildSetBrightness(Message& msg, uint16_t channelId,
+                               uint8_t brightnessPercent, uint8_t fadeCode,
+                               uint16_t sequence) {
+  initMessage(msg, kTypeSetBrightness, sequence);
+  msg.data[0] = static_cast<uint8_t>(channelId & 0xFF);
+  msg.data[1] = static_cast<uint8_t>((channelId >> 8) & 0xFF);
+  msg.data[2] = brightnessPercent;
+  msg.data[3] = fadeCode;
+  finalize(msg);
+}
+
+inline void buildSequenceControl(Message& msg, uint8_t op, uint8_t step,
+                                 uint16_t sequence) {
+  initMessage(msg, kTypeSeqControl, sequence);
+  msg.data[0] = op;
+  msg.data[1] = step;
   finalize(msg);
 }
 
@@ -158,6 +200,14 @@ inline uint8_t actionFromData(const Message& msg) { return msg.data[2]; }
 
 inline uint8_t countFromData(const Message& msg) { return msg.data[2]; }
 
+inline uint8_t brightnessFromData(const Message& msg) { return msg.data[2]; }
+
+inline uint8_t fadeCodeFromData(const Message& msg) { return msg.data[3]; }
+
+inline uint8_t seqOpFromData(const Message& msg) { return msg.data[0]; }
+
+inline uint8_t seqStepFromData(const Message& msg) { return msg.data[1]; }
+
 // Decodifica y valida cabecera, CRC y payload segun el tipo.
 inline DecodeStatus decode(const uint8_t* data, size_t length, Message& out) {
   if (data == nullptr || length != sizeof(Message)) {
@@ -169,7 +219,8 @@ inline DecodeStatus decode(const uint8_t* data, size_t length, Message& out) {
   }
   if (out.version != kVersion) return DecodeStatus::kBadVersion;
   if (out.type != kTypeSetChannel && out.type != kTypeAnnounce &&
-      out.type != kTypeGetInfo && out.type != kTypeHeartbeat) {
+      out.type != kTypeGetInfo && out.type != kTypeHeartbeat &&
+      out.type != kTypeSetBrightness && out.type != kTypeSeqControl) {
     return DecodeStatus::kBadType;
   }
   if (out.crc16 != computeCrc(out)) return DecodeStatus::kBadCrc;
@@ -180,6 +231,19 @@ inline DecodeStatus decode(const uint8_t* data, size_t length, Message& out) {
       return DecodeStatus::kBadPayload;
     }
     if (actionFromData(out) > kActionBlink) {
+      return DecodeStatus::kBadPayload;
+    }
+  } else if (out.type == kTypeSetBrightness) {
+    if (channelIdFromData(out) < ilum::kMinFirstChannelId) {
+      return DecodeStatus::kBadPayload;
+    }
+    if (brightnessFromData(out) > 100) {
+      return DecodeStatus::kBadPayload;
+    }
+  } else if (out.type == kTypeSeqControl) {
+    const uint8_t op = seqOpFromData(out);
+    if (op > kSeqOpJump) return DecodeStatus::kBadPayload;
+    if (op == kSeqOpJump && seqStepFromData(out) >= ilum::kMaxSequenceSteps) {
       return DecodeStatus::kBadPayload;
     }
   } else if (out.type == kTypeAnnounce || out.type == kTypeHeartbeat) {

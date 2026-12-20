@@ -178,32 +178,81 @@ void test_map_espnow_channel_range() {
   ilum::ConfigData cfg = espNowConfig(11);
   commands::Command cmd{};
 
-  TEST_ASSERT_TRUE(commands::mapEspNowChannel(cfg, 11, 1, cmd));
+  TEST_ASSERT_TRUE(commands::mapEspNowChannel(cfg, 11, 1, 0, cmd));
   TEST_ASSERT_EQUAL_UINT8(0, cmd.channel);
+  TEST_ASSERT_TRUE(cmd.kind == commands::Kind::kChannelCommand);
   TEST_ASSERT_TRUE(cmd.action == lighting::Command::kOn);
   TEST_ASSERT_TRUE(cmd.source == lighting::Source::kEspNow);
+  TEST_ASSERT_EQUAL_UINT16(commands::kUseChannelFadeMs, cmd.fadeMs);
 
-  TEST_ASSERT_TRUE(commands::mapEspNowChannel(cfg, 18, 2, cmd));
+  TEST_ASSERT_TRUE(commands::mapEspNowChannel(cfg, 18, 2, 10, cmd));
   TEST_ASSERT_EQUAL_UINT8(7, cmd.channel);
   TEST_ASSERT_TRUE(cmd.action == lighting::Command::kBlink);
+  TEST_ASSERT_EQUAL_UINT16(1000, cmd.fadeMs);  // 10 * 100 ms
 
-  TEST_ASSERT_TRUE(commands::mapEspNowChannel(cfg, 13, 0, cmd));
+  TEST_ASSERT_TRUE(commands::mapEspNowChannel(cfg, 13, 0, 255, cmd));
   TEST_ASSERT_EQUAL_UINT8(2, cmd.channel);
   TEST_ASSERT_TRUE(cmd.action == lighting::Command::kOff);
+  TEST_ASSERT_EQUAL_UINT16(0, cmd.fadeMs);  // instantaneo
 
   // IDs de otros nodos: se ignoran.
-  TEST_ASSERT_FALSE(commands::mapEspNowChannel(cfg, 10, 1, cmd));
-  TEST_ASSERT_FALSE(commands::mapEspNowChannel(cfg, 19, 1, cmd));
-  TEST_ASSERT_FALSE(commands::mapEspNowChannel(cfg, 0, 1, cmd));
+  TEST_ASSERT_FALSE(commands::mapEspNowChannel(cfg, 10, 1, 0, cmd));
+  TEST_ASSERT_FALSE(commands::mapEspNowChannel(cfg, 19, 1, 0, cmd));
+  TEST_ASSERT_FALSE(commands::mapEspNowChannel(cfg, 0, 1, 0, cmd));
 
   // Accion invalida.
-  TEST_ASSERT_FALSE(commands::mapEspNowChannel(cfg, 11, 3, cmd));
+  TEST_ASSERT_FALSE(commands::mapEspNowChannel(cfg, 11, 3, 0, cmd));
 }
 
 void test_map_espnow_rejected_in_dcc_mode() {
   ilum::ConfigData cfg = dccConfig(1);
   commands::Command cmd{};
-  TEST_ASSERT_FALSE(commands::mapEspNowChannel(cfg, 1, 1, cmd));
+  TEST_ASSERT_FALSE(commands::mapEspNowChannel(cfg, 1, 1, 0, cmd));
+  TEST_ASSERT_FALSE(commands::mapEspNowBrightness(cfg, 1, 50, 0, cmd));
+}
+
+void test_fade_override_codes() {
+  TEST_ASSERT_EQUAL_UINT16(commands::kUseChannelFadeMs,
+                           commands::fadeOverrideFromProtocol(0));
+  TEST_ASSERT_EQUAL_UINT16(100, commands::fadeOverrideFromProtocol(1));
+  TEST_ASSERT_EQUAL_UINT16(1000, commands::fadeOverrideFromProtocol(10));
+  TEST_ASSERT_EQUAL_UINT16(25400, commands::fadeOverrideFromProtocol(254));
+  TEST_ASSERT_EQUAL_UINT16(0, commands::fadeOverrideFromProtocol(255));
+}
+
+void test_map_espnow_brightness() {
+  ilum::ConfigData cfg = espNowConfig(11);
+  commands::Command cmd{};
+
+  TEST_ASSERT_TRUE(commands::mapEspNowBrightness(cfg, 11, 0, 0, cmd));
+  TEST_ASSERT_TRUE(cmd.kind == commands::Kind::kBrightness);
+  TEST_ASSERT_EQUAL_UINT8(0, cmd.channel);
+  TEST_ASSERT_EQUAL_UINT8(0, cmd.brightness);
+  TEST_ASSERT_TRUE(cmd.source == lighting::Source::kEspNow);
+  TEST_ASSERT_EQUAL_UINT16(commands::kUseChannelFadeMs, cmd.fadeMs);
+
+  TEST_ASSERT_TRUE(commands::mapEspNowBrightness(cfg, 18, 100, 5, cmd));
+  TEST_ASSERT_EQUAL_UINT8(7, cmd.channel);
+  TEST_ASSERT_EQUAL_UINT8(100, cmd.brightness);
+  TEST_ASSERT_EQUAL_UINT16(500, cmd.fadeMs);
+
+  TEST_ASSERT_TRUE(commands::mapEspNowBrightness(cfg, 15, 42, 255, cmd));
+  TEST_ASSERT_EQUAL_UINT8(4, cmd.channel);
+  TEST_ASSERT_EQUAL_UINT8(42, cmd.brightness);
+  TEST_ASSERT_EQUAL_UINT16(0, cmd.fadeMs);
+
+  // Brillo > 100, IDs ajenos y configuracion DCC se rechazan.
+  TEST_ASSERT_FALSE(commands::mapEspNowBrightness(cfg, 11, 101, 0, cmd));
+  TEST_ASSERT_FALSE(commands::mapEspNowBrightness(cfg, 10, 50, 0, cmd));
+  TEST_ASSERT_FALSE(commands::mapEspNowBrightness(cfg, 19, 50, 0, cmd));
+}
+
+void test_dcc_command_defaults() {
+  ilum::ConfigData cfg = dccConfig(100);
+  commands::Command cmd{};
+  TEST_ASSERT_TRUE(commands::mapDccAccessory(cfg, 100, true, cmd));
+  TEST_ASSERT_TRUE(cmd.kind == commands::Kind::kChannelCommand);
+  TEST_ASSERT_EQUAL_UINT16(commands::kUseChannelFadeMs, cmd.fadeMs);
 }
 
 int main(int argc, char** argv) {
@@ -218,5 +267,8 @@ int main(int argc, char** argv) {
   RUN_TEST(test_map_dcc_rejected_in_espnow_mode);
   RUN_TEST(test_map_espnow_channel_range);
   RUN_TEST(test_map_espnow_rejected_in_dcc_mode);
+  RUN_TEST(test_fade_override_codes);
+  RUN_TEST(test_map_espnow_brightness);
+  RUN_TEST(test_dcc_command_defaults);
   return UNITY_END();
 }

@@ -9,9 +9,17 @@ web por WiFi, salida directa o tira WS2812B y actualización OTA.
 
 - 8 canales independientes con estados OFF / ON / BLINK (no bloqueante con
   `millis()`), comportamiento fijo o parpadeo y periodo configurables por canal.
+- **Brillo 0–100 % por canal** y **fader** lineal entre ON/OFF y cambios de
+  brillo (tiempo configurable por canal, por defecto 1 s, 0 = instantáneo).
+- **Secuencias de iluminación** cíclicas de hasta 10 pasos de 30 s para
+  simular las estancias de un edificio: cada paso define por canal apagado,
+  encendido, flash tipo TV o parpadeo de fluorescente averiada. Editor en la
+  web (persistido en NVS) y control por ESP-NOW.
 - **Modos de control de LEDs** (seleccionables en la web):
-  - **Directo**: 8 salidas GPIO (MOSFET low-side, CN_LED1..CN_LED8).
-  - **WS2812B**: tira de 8 LEDs en GPIO1 (un LED por canal, blanco fijo).
+  - **Directo**: 8 salidas GPIO (MOSFET low-side o ULN2803, CN_LED1..CN_LED8)
+    con PWM por software a 200 Hz para el brillo.
+  - **WS2812B**: tira de 8 LEDs en GPIO2 (un LED por canal, blanco fijo con
+    brillo).
 - **Modos de enlace excluyentes**:
   - **DCC**: una dirección base; los canales 1..8 usan `base .. base+7`
     (accesorios básicos 1..2044, decodificación con NmraDcc).
@@ -52,8 +60,8 @@ src/            implementacion de la aplicacion (main, hardware, led_output,
 include/        cabeceras de la aplicacion (hardware.h, led_output.h,
                 config_manager.h, web_server.h, web_ui.h, ...)
 lib/
-  ilum_config/  modelo de configuracion v2, CRC y validacion (logica pura)
-  ilum_lighting/LightingManager ON/OFF/BLINK (logica pura)
+  ilum_config/  modelo de configuracion v4, CRC y validacion (logica pura)
+  ilum_lighting/LightingManager ON/OFF/BLINK, brillo, fader y secuencias
   ilum_commands/Command, mapa DCC/ESP-NOW y cola SPSC
   ilum_espnow/  protocolo ESP-NOW v2 (cabecera pura)
 test/           pruebas unitarias en host (PlatformIO native + Unity)
@@ -102,11 +110,13 @@ apagados.
 2. Conectar el móvil/PC al WiFi **`ILUM-XXXX`** (XXXX = últimos hex de la MAC)
    con contraseña **`ilum1234`**.
 3. Abrir **http://192.168.4.1**.
-4. Desde la página: ver estado de los LED, probar ON/OFF/BLINK, elegir el modo
-   de control de LEDs (directo o tira WS2812B), elegir modo de enlace (DCC o
-   ESP-NOW nodo hijo), configurar dirección base o MAC del root + primer ID de
-   canal, comportamiento/periodo por canal, guardar, restaurar valores por
-   defecto o reiniciar (salir de CONFIG).
+4. Desde la página: ver estado de los LED, probar ON/OFF/BLINK y mover el
+   deslizador de brillo (0–100 %), editar y probar la secuencia de iluminación
+   (hasta 10 pasos × 8 canales), elegir el modo de control de LEDs (directo o
+   tira WS2812B), elegir modo de enlace (DCC o ESP-NOW nodo hijo), configurar
+   dirección base o MAC del root + primer ID de canal, comportamiento, periodo
+   y tiempo de fader por canal, guardar, restaurar valores por defecto o
+   reiniciar (salir de CONFIG).
 
 En modo CONFIG la recepción DCC y ESP-NOW sigue activa (mismo canal de radio 1).
 
@@ -124,8 +134,10 @@ En modo CONFIG la recepción DCC y ESP-NOW sigue activa (mismo canal de radio 1)
 
 ### Protocolo ESP-NOW
 
-Malla en estrella root ↔ nodos hijos (trama de 12 bytes, CRC-16): `SET_CHANNEL`
-(root → hijos), `ANNOUNCE` (registro del hijo), `GET_INFO` (root → hijos) y
+Malla en estrella root ↔ nodos hijos (trama de 12 bytes, CRC-16):
+`SET_CHANNEL` (ON/OFF/BLINK con fader opcional), `SET_BRIGHTNESS` (brillo
+0–100 % con fader opcional), `SEQ_CONTROL` (iniciar/parar/saltar paso de la
+secuencia), `ANNOUNCE` (registro del hijo), `GET_INFO` (root → hijos) y
 `HEARTBEAT` (latido del hijo cada 5 s). Detalle completo en
 [`docs/PROTOCOLO.md`](docs/PROTOCOLO.md).
 

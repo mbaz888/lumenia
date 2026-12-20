@@ -37,8 +37,9 @@ Marcar cada prueba como OK / FALLO con observaciones.
 - [ ] **T2. Salida de LEDs (banco)**: con `env:bench`, verificar todos ON,
   canal 1..8 individualmente en orden **CN_LED1..CN_LED8** (valida D1: LED entre
   +5 V y pin 1, y D2: cruce de pares compensado) y todos parpadeando a 1 Hz de
-  forma simultánea sin bloqueo. Comprobar que el LED indicador rojo (GPIO0)
-  permanece apagado.
+  forma simultánea sin bloqueo. Comprobar que el LED indicador rojo (GPIO8)
+  permanece apagado. En LEDs directos debe verse el log `[LED] Salida directa
+  PWM activa (8 GPIO)` y los LED encendidos al 100 % de brillo.
 - [ ] **T3. Pulsador de configuración**: mantener SW1 al energizar → evento
   `[FSM] INIT -> CONFIG` y arranque del AP (ver T7). Con pulsación breve/no
   pulsado → `NORMAL`.
@@ -104,18 +105,20 @@ Marcar cada prueba como OK / FALLO con observaciones.
 - [ ] **T17. Estado y prueba manual**: la tarjeta de cada canal refleja su
   estado; botones Encender/Apagar/Parpadeo actuan sobre CN_LED correspondiente.
 - [ ] **T18. Guardar configuracion**: cambiar modo (DCC/ESP-NOW), base DCC,
-  MAC root, primer canal, comportamiento y periodo; Guardar → mensaje OK, sin
-  errores; validar campos invalidos (p. ej. base 0/2038, periodo 50, MAC mal
-  formada, primer canal 0, MAC root vacia en modo ESP-NOW) → error 400
-  mostrado en la UI sin cambiar la configuracion activa. Los campos mostrados
-  cambian segun el modo seleccionado.
+  MAC root, primer canal, comportamiento, periodo, fader y pasos de la
+  secuencia; Guardar → mensaje OK, sin errores; validar campos invalidos
+  (p. ej. base 0/2038, periodo 50, fader > 60000, MAC mal formada, primer canal
+  0, MAC root vacia en modo ESP-NOW, accion de secuencia fuera de 0..3) → error
+  400 mostrado en la UI sin cambiar la configuracion activa. Los campos
+  mostrados cambian segun el modo seleccionado.
 - [ ] **T19. Persistencia**: tras guardar, reiniciar (boton "Reiniciar
   dispositivo" o corte de alimentacion). En el siguiente arranque el evento
-  `[CFG] Configuracion v2 cargada de NVS (modo ...)` y los valores se
-  mantienen.
+  `[CFG] Configuracion v4 cargada de NVS (modo ...)` y los valores se
+  mantienen (incluidos fader por canal y secuencia).
 - [ ] **T20. Restaurar predeterminados**: boton Restaurar → vuelve a modo DCC,
   base 1 (direcciones 1..8), primer canal 1, sin MAC root, periodo 1000 ms,
-  comportamiento fijo; persiste tras reinicio.
+  fader 1000 ms, comportamiento fijo, sin secuencia (0 pasos); persiste tras
+  reinicio.
 - [ ] **T21. No interferencia**: mientras la pagina este abierta (sondeo cada
   2 s) y se navegue por la UI en modo CONFIG, los comandos DCC y ESP-NOW siguen
   actuando sobre los LED. `loopMax` debe permanecer acotado (< 200 ms).
@@ -127,21 +130,21 @@ Marcar cada prueba como OK / FALLO con observaciones.
 
 ## 5. Control de LEDs WS2812B y OTA (config v3)
 
-- [ ] **T27. Migracion de configuracion**: al flashear la version v3 sobre una
-  NVS con config v2 aparece `[CFG] Configuracion en NVS invalida (...)` y se
-  cargan los valores por defecto v3 (LEDs directos, modo DCC). Pulsar Guardar
-  o Restaurar en la web persiste la v3; tras reiniciar aparece
-  `[CFG] Configuracion v3 cargada de NVS (modo DCC)`.
+- [ ] **T27. Migracion de configuracion**: al flashear la version v4 sobre una
+  NVS con config v1/v2/v3 aparece `[CFG] Configuracion en NVS invalida (...)`
+  y se cargan los valores por defecto v4 (LEDs directos, modo DCC, fader
+  1000 ms, sin secuencia). Pulsar Guardar o Restaurar en la web persiste la
+  v4; tras reiniciar aparece `[CFG] Configuracion v4 cargada de NVS (modo DCC)`.
 - [ ] **T28. Modo WS2812B**: en la web seleccionar "Tira WS2812B (8 LEDs en
-  GPIO1)" y guardar. Log `[LED] Salida WS2812B activa (GPIO1, 8 LEDs)`. Las
+  GPIO2)" y guardar. Log `[LED] Salida WS2812B activa (GPIO2, 8 LEDs)`. Las
   salidas MOSFET directas (CN_LED1..8) deben quedar apagadas. Con la tira
-  conectada en GPIO1 (DIN), VIN a +5 V y GND comun: probar ON/OFF/BLINK de
+  conectada en GPIO2 (DIN), VIN a +5 V y GND comun: probar ON/OFF/BLINK de
   cada canal; el LED i de la tira se enciende en blanco y parpadea con el
   comportamiento configurado. Los 8 LEDs parpadean simultaneamente sin bloqueo.
 - [ ] **T29. Cambio en caliente de modo de LEDs**: con canales encendidos,
   volver a "LEDs directos" y guardar: la tira se apaga (log `[LED] Salida
-  directa activa (8 GPIO)`) y las salidas directas reflejan el estado actual.
-  Volver a WS2812B sin reiniciar.
+  directa PWM activa (8 GPIO)`) y las salidas directas reflejan el estado
+  actual. Volver a WS2812B sin reiniciar.
 - [ ] **T30. WS2812B con DCC/ESP-NOW**: en modo WS2812B verificar que los
   comandos del modo de enlace activo (DCC o ESP-NOW) encienden/apagan/parpadean
   los LEDs de la tira.
@@ -178,6 +181,55 @@ Marcar cada prueba como OK / FALLO con observaciones.
 - [ ] **T26. Watchdog (opcional)**: verificar que la placa reinicia si el loop
   se bloquea (no debe ocurrir en operacion normal; reservado a depuracion).
 
+## 7. Brillo, fader y secuencias (config v4)
+
+- [ ] **T33. Brillo directo (PWM software)**: en la web, con LEDs directos,
+  encender un canal y mover el deslizador de brillo a 10 %, 50 % y 100 %:
+  el LED cambia de intensidad de forma apreciable; a 0 % se apaga. En
+  osciloscopio en CN_LEDx: PWM de ~200 Hz con ciclo de trabajo proporcional
+  (50 % → ~50 %). Tras apagar con el deslizador (0 %), pulsar Encender: el
+  canal vuelve al último nivel de brillo. Probar en varios canales a la vez.
+- [ ] **T34. Fader ON/OFF y brillo**: con fader de canal 1000 ms (por defecto),
+  Encender/Apagar produce un fundido suave de ~1 s; cambiar el brillo con el
+  deslizador también hace fader. Poner fader 0 ms en un canal y guardar: sus
+  cambios pasan a ser instantáneos. Poner 3000 ms y verificar un fundido más
+  lento. Los cambios de ON/OFF de un canal en parpadeo no aplican fader.
+- [ ] **T35. Brillo en WS2812B**: en modo tira, mover el brillo de 0 a 100 %:
+  la intensidad del LED correspondiente escala de apagado a blanco pleno; el
+  comportamiento ON/OFF/BLINK usa el mismo nivel.
+- [ ] **T36. Brillo por ESP-NOW**: con `examples/espnow_sender/` y el nodo en
+  modo ESP-NOW, el emisor envía SET_BRIGHTNESS 30 % con fade de 1 s (code 10)
+  y 100 % instantáneo (code 255) a los IDs 1..8. Verificar el fundido de ~1 s
+  hasta 30 % y el cambio inmediato posterior a 100 %. Comprobar que un
+  SET_BRIGHTNESS a IDs de otro nodo se ignora y que un brillo 101 (trama
+  manipulada) se rechaza (`rej` crece).
+- [ ] **T37. Editor de secuencia y persistencia**: en la web añadir 3 pasos
+  (p. ej. paso 1: canal 1 encendido; paso 2: canal 1 flash TV, canal 2 flash
+  fluorescente; paso 3: todo apagado), guardar y reiniciar en modo CONFIG:
+  los pasos se muestran de nuevo y la secuencia se conserva. El estado indica
+  "Detenida · 3 pasos". No se pueden añadir más de 10 pasos.
+- [ ] **T38. Ejecución de secuencia**: pulsar Iniciar: se aplica el paso 1;
+  a los 30 s pasa al paso 2 (flash TV en canal 1 con brillo aleatorio 30–100 %
+  y cambios rápidos; fluorescente en canal 2 con encendidos/apagados
+  irregulares) y a los 30 s al paso 3; a los 90 s vuelve al paso 1 (cíclica).
+  «Saltar aquí» va al paso elegido y arranca la secuencia. Detener apaga los
+  canales con fader. Un comando manual (web o enlace) sobre un canal cancela
+  la secuencia: el canal en flash se apaga con fader y el resto conserva su
+  estado. El brillo del canal se respeta en las acciones Encendido.
+  Verificar `loopMax` acotado durante los flashes y que el brillo en
+  `/api/status` varía con los patrones.
+- [ ] **T39. Secuencia por ESP-NOW**: con secuencia guardada en el nodo, el
+  emisor de pruebas envía SEQ_CONTROL JUMP(1), START y STOP: comprobar el
+  salto al paso 2, el arranque desde el paso 1 y la parada con apagado. En un
+  nodo sin secuencia (0 pasos), START/JUMP se ignoran y no cambian los LED.
+- [ ] **T40. Validación de secuencia**: enviar `/api/config` con `seqcount=11`,
+  una acción `s0c0=4` o `fade0=60001`: la respuesta es error 400 con motivo y
+  la configuración activa no cambia.
+- [ ] **T41. Web + secuencia**: con la secuencia en curso, abrir/actualizar la
+  página web en modo CONFIG: el estado muestra paso actual y la ejecución
+  continúa sin interferir con DCC/ESP-NOW. Guardar configuración detiene la
+  secuencia en curso.
+
 ## Resultado
 
 | Prueba | Estado | Observaciones |
@@ -188,3 +240,4 @@ Marcar cada prueba como OK / FALLO con observaciones.
 | T16..T23 | pendiente | |
 | T24..T26 | pendiente | |
 | T27..T32 | pendiente | |
+| T33..T41 | pendiente | |

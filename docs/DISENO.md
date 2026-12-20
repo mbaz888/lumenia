@@ -38,29 +38,39 @@ carga (12 V o 5 V, nunca inferior a la de los LEDs).
 Mapeo lógico: índice 0..7 = canal 1..8 = CN_LED1..CN_LED8, directo (sin cruce).
 Tabla en `include/hardware.h` (`kChannelPins`).
 
+Salidas directas con brillo: PWM por software a 200 Hz (100 niveles, 0..100 %)
+generado por un GPTimer a 20 kHz (el ESP32-C3 solo dispone de 6 canales LEDC).
+La ISR del timer escribe directamente los registros `GPIO.out_w1ts/w1tc` y
+está marcada `IRAM_ATTR`.
+
 ## 2. Configuración persistente (`lib/ilum_config`, `src/config_manager`)
 
 - Almacenamiento: NVS `Preferences`, namespace `ilum`, clave `cfg`,
-  un único blob binario `ilum::ConfigData` (56 bytes, versión 3).
+  un único blob binario `ilum::ConfigData` (172 bytes, versión 4).
 - Modos de enlace **excluyentes** (`linkMode`): `0 = DCC`, `1 = ESP-NOW`.
 - Modo de control de LEDs (`ledMode`): `0 = directo` (8 GPIO, CN_LED1..8),
-  `1 = tira WS2812B` (8 LEDs en GPIO1).
+  `1 = tira WS2812B` (8 LEDs en GPIO2).
 - Campos: `magic` ("ILUM"), `version`, `size`, `linkMode`, `ledMode`,
   `dccBaseAddress` (modo DCC: dirección del canal 1; canal i = base + i,
   rango 1..2037), `firstChannelId` (modo ESP-NOW: ID global del canal 1;
   IDs first..first+7, rango 1..65528), `rootMac` (modo ESP-NOW: MAC unicast
-  del nodo root), 8 × `ChannelConfig` (`blinkPeriodMs` 100..60000,
-  `behavior` steady/blink), `crc32` (CRC-32). Canal de radio fijo:
+  del nodo root), `sequenceStepCount` (0..10 pasos), 8 × `ChannelConfig` de
+  8 bytes (`blinkPeriodMs` 100..60000, `fadeMs` 0..60000 con 0 = instantáneo,
+  `behavior` steady/blink), 10 × `SequenceStepConfig` de 8 bytes (una acción
+  `SequenceAction` por canal: 0 apagado, 1 encendido, 2 flash TV, 3 flash
+  fluorescente) y `crc32` (CRC-32). Canal de radio fijo:
   `ilum::kRadioChannel = 1` (ya no es configurable).
 - Valores por defecto: modo DCC, LEDs directos, base 1 (direcciones 1..8),
-  `firstChannelId` 1, `rootMac` a ceros, parpadeo 1000 ms, comportamiento fijo.
-- `validate()` comprueba magic, versión, tamaño, CRC-32, campos de canal y los
-  campos del modo activo (DCC: `dccBaseAddress`; ESP-NOW: `rootMac` unicast y
-  `firstChannelId`; siempre `ledMode`). Una configuración almacenada inválida
-  nunca se aplica: se usan los valores por defecto en RAM y se pasa por el
-  estado RECOVERY. Configuraciones v1/v2 previas se detectan como versión no
-  soportada y caen a valores por defecto; al guardar desde la web se persiste
-  en v3.
+  `firstChannelId` 1, `rootMac` a ceros, parpadeo 1000 ms, fader 1000 ms,
+  comportamiento fijo, sin secuencia (0 pasos).
+- `validate()` comprueba magic, versión, tamaño, CRC-32, campos de canal
+  (`blinkPeriodMs`, `fadeMs`, `behavior`), secuencia (`sequenceStepCount` y
+  acciones 0..3 solo en los pasos activos) y los campos del modo activo
+  (DCC: `dccBaseAddress`; ESP-NOW: `rootMac` unicast y `firstChannelId`;
+  siempre `ledMode`). Una configuración almacenada inválida nunca se aplica:
+  se usan los valores por defecto en RAM y se pasa por el estado RECOVERY.
+  Configuraciones v1/v2/v3 previas se detectan como versión no soportada y
+  caen a valores por defecto; al guardar desde la web se persiste en v4.
 - Primer arranque (sin clave en NVS): se guardan los valores por defecto una
   única vez. Configuración corrupta: no se sobrescribe automáticamente.
 - Escritura solo explícita (`save()`) y se omite si el contenido no ha cambiado
@@ -101,7 +111,8 @@ INIT ──(pulsador mantenido al arrancar)──> CONFIG
    guardados en primer arranque).
 5. `hardware::detectConfigButtonAtBoot()` (antirrebote 50 ms, solo en
    inicialización; `FORCE_CONFIG_MODE` en el entorno `configmode`).
-6. `lighting.begin()`: los 8 canales arrancan apagados.
+6. `lighting.begin()` y `led_output::begin()`: los 8 canales arrancan
+   apagados (salida directa con PWM o tira WS2812B segun `ledMode`).
 7. Transición inicial de la FSM; si CONFIG se inicia antes el AP y el
    servidor web (`web_server::begin`, modo `WIFI_AP_STA`).
 8. `dcc_manager::begin()` y `espnow_manager::begin()` según `linkMode`
@@ -110,37 +121,63 @@ INIT ──(pulsador mantenido al arrancar)──> CONFIG
    `enableLoopWDT()` (watchdog de tarea).
 10. `loop()`: métrica de latencia; `dcc_manager::update()` y
     `espnow_manager::update()`; vaciado de la cola hacia `LightingManager`;
-    `LightingManager::tick()` y aplicación de salidas a GPIO; transición
+    `LightingManager::tick()`, brillo 0..100 % de cada canal a
+    `led_output::applyLevels()` (PWM por software o WS2812B); transición
     RECOVERY→NORMAL; `web_server::update()` en CONFIG; latido cada 5 s con
     estado, DCC, ESP-NOW, heap libre/mínimo y `loopMax`.
 
-## 6. Control de iluminación (`lib/ilum_lighting`, integrado en `main`)
+## 6. Control de iluminación (`lib/ilum_lighting`, `include/led_output.h`)
 
 - `LightingManager` es lógica pura (sin Arduino). Los módulos de comunicación
-  solo llamarán a `setCommand(canal, comando, origen, nowMs)`.
+  solo encolan `commands::Command`; `main` los aplica en `loop()` llamando a
+  `setCommand()`, `setBrightness()` o a la API de secuencias. La salida física
+  se expone como brillo 0..100 % por canal (`outputBrightness(i)`).
 - Comandos absolutos por canal: `kOff`, `kOn`, `kBlink`. Último comando gana;
-  cada comando guarda su `Source` (DCC, ESP-NOW, WEB, BENCH).
+  cada canal guarda su `Source` (DCC, ESP-NOW, WEB, BENCH, SEQ).
+- **Brillo 0..100 %**: nivel interno 0..1000 (resolución 0,1 %). Cada canal
+  conserva su nivel ON (`brightnessLevel`, 100 % al arrancar). `kOn` enciende
+  al nivel actual; `setBrightness(p)` con p > 0 fija el nivel y enciende el
+  canal si estaba apagado; p = 0 apaga conservando el último nivel. La fase
+  encendida del parpadeo usa ese nivel.
+- **Fader**: interpolación lineal entre el nivel visible y el objetivo durante
+  `fadeMs` del canal (configurable por canal en la web, por defecto 1000 ms,
+  0 = instantáneo) o un override por comando (`kUseChannelFadeMs` = usar el
+  del canal; 0 = instantáneo; otro valor = ms). Aplica a ON, OFF, cambios de
+  brillo y transiciones de secuencia.
 - `kOn` aplica el comportamiento configurado del canal (`behavior`):
   `kBehaviorSteady` → encendido fijo; `kBehaviorBlink` → parpadea con
-  `blinkPeriodMs`. `kBlink` fuerza parpadeo con `blinkPeriodMs`.
-- Parpadeo: fase encendida `[0, period/2)`, apagada `[period/2, period)`.
-  La fase se inicia al cambiar de comando; repetir el mismo comando no la
-  reinicia. Aritmética `uint32_t` segura ante desbordamiento de `millis()`.
-- `tick(nowMs)` calcula la máscara de salidas (bit i = canal i+1) sin bloquear;
-  `main` aplica solo los bits que cambian mediante `hardware::setChannel()`,
-  que incluye el cruce de pares del esquemático.
-- Puntos de extensión futuros (secuencias aleatorias, presencia, fundido):
-  ampliar `Command`/`evaluateOutput()` manteniendo `tick()`/`outputMask()`.
-- Etapa de salida (`src/led_output`): convierte la máscara del LightingManager
-  en salidas físicas según `cfg.ledMode`:
-  - Directo: escribe los 8 GPIO solo cuando cambia la máscara.
-  - WS2812B: tira de 8 LEDs en GPIO1 (un LED por canal, blanco fijo
-    `0xFFFFFF`, apagado `0`), con Adafruit NeoPixel 1.16.0 (RMT en ESP32-C3).
-    Las salidas MOSFET directas se mantienen apagadas.
+  `blinkPeriodMs`. `kBlink` fuerza parpadeo con `blinkPeriodMs`. Fase
+  encendida `[0, period/2)`, apagada `[period/2, period)`; repetir el mismo
+  comando no reinicia la fase. Aritmética `uint32_t` segura ante desbordamiento
+  de `millis()`.
+- **Secuencias**: hasta 10 pasos de 30 s (`kSequenceStepDurationMs`), cíclicas
+  (`step = (step + elapsed/30000) % count`). Cada paso define por canal:
+  `Apagado`, `Encendido fijo` (al nivel de brillo del canal, ignorando el
+  parpadeo configurado), `Flash TV` (cambios aleatorios de brillo 30..100 %
+  cada 60..279 ms) o `Flash fluorescente averiada` (alternancia 0/100 % con
+  duraciones cortas 30..150 ms y ocasionales largas 300..2000 ms). El patrón
+  usa un PRNG xorshift32 con semilla por canal/paso/tiempo. API:
+  `startSequence()`, `jumpSequenceStep()`, `stopSequence()`. Un comando manual
+  sobre un canal cancela la secuencia: los canales en flash se apagan con
+  fader y el resto conserva su estado. `applyConfig()` también la detiene.
+- `tick(nowMs)` actualiza fader/parpadeo/flash/secuencia sin bloquear y
+  devuelve la máscara de canales con brillo > 0.
+- Etapa de salida (`src/led_output`): convierte el brillo 0..100 % de los 8
+  canales en salidas físicas según `cfg.ledMode`:
+  - Directo: PWM por software en los 8 GPIO (GPTimer a 20 kHz, 100 pasos →
+    200 Hz). La ISR `pwmIsr` (IRAM) calcula qué pines deben estar altos en
+    cada tick y conmuta solo los que cambian mediante `GPIO.out_w1ts/w1tc`;
+    los niveles se comparten bajo `portMUX_TYPE`. Respaldo digital ON/OFF si
+    el timer no se pudiera crear. Salida activa a nivel alto (MOSFET/ULN2803).
+  - WS2812B: tira de 8 LEDs en GPIO2 (un LED por canal, blanco fijo escalado
+    por el brillo `nivel*255/100`), con Adafruit NeoPixel 1.16.0 (RMT en
+    ESP32-C3). Solo se llama a `show()` cuando cambian los niveles.
   - Al cambiar de modo en caliente se apaga la salida anterior, se prepara la
     nueva y se fuerza el refresco completo con el estado actual de los canales.
-  - `show()` de la tira tarda ~0,25 ms (RMT bloqueante), solo al cambiar la
-    máscara (2 Hz como máximo en parpadeo).
+  - Limitación conocida: como en la ISR DCC, `CONFIG_ARDUINO_ISR_IRAM` no está
+    activo en la plataforma, por lo que el wrapper del timer reside en flash y
+    queda enmascarado brevemente durante escrituras en flash (NVS/OTA); el PWM
+    mantiene el último nivel durante ese intervalo.
 - Entorno `bench`: `~/.platformio/penv/bin/pio run -e bench -t upload` carga
   una secuencia automática de verificación en placa (todos OFF, todos ON,
   canal 1..8 individualmente, todos BLINK). Solo para banco.
@@ -193,9 +230,16 @@ INIT ──(pulsador mantenido al arrancar)──> CONFIG
 - Protocolo v2 (detalle completo en `docs/PROTOCOLO.md`): trama de 12 bytes
   `magic "IL"`, `version=2`, `type` (`0x01 SET_CHANNEL` root→hijos,
   `0x02 ANNOUNCE` hijo→root, `0x03 GET_INFO` root→hijos, `0x04 HEARTBEAT`
-  hijo→root), `sequence`, `data[4]` y `crc16` (CCITT-FALSE sobre 10 bytes).
+  hijo→root, `0x05 SET_BRIGHTNESS` root→hijos, `0x06 SEQ_CONTROL`
+  root→hijos), `sequence`, `data[4]` y `crc16` (CCITT-FALSE sobre 10 bytes).
   - `SET_CHANNEL`: `data[0..1]` = ID global de canal, `data[2]` = acción
-    (0=OFF, 1=ON, 2=BLINK).
+    (0=OFF, 1=ON, 2=BLINK), `data[3]` = override de fader (0 = el del canal,
+    1..254 = code*100 ms, 255 = instantáneo).
+  - `SET_BRIGHTNESS`: `data[0..1]` = ID global de canal, `data[2]` = brillo
+    0..100 %, `data[3]` = override de fader.
+  - `SEQ_CONTROL`: `data[0]` = operación (0 STOP, 1 START, 2 JUMP),
+    `data[1]` = paso 0..9 (solo JUMP); actúa sobre la secuencia guardada en
+    el nodo.
   - `ANNOUNCE` / `HEARTBEAT`: `data[0..1]` = `firstChannelId`,
     `data[2]` = nº de canales (8).
 - Numeración: este nodo hijo controla los canales globales
@@ -229,9 +273,10 @@ INIT ──(pulsador mantenido al arrancar)──> CONFIG
 - Emisor de pruebas: `examples/espnow_sender/` (proyecto PlatformIO aparte,
   reutiliza `espnow_protocol.h` vía `lib_extra_dirs`). Simula el nodo root:
   muestra su MAC (para configurarla como `rootMac` en el nodo), recibe e
-  imprime los `ANNOUNCE` y envía la secuencia SET_CHANNEL IDs 1..8 ON, BLINK
-  + GET_INFO y OFF por broadcast en canal 1. Compilar/cargar:
-  `pio run -d examples/espnow_sender -t upload`.
+  imprime los `ANNOUNCE`/`HEARTBEAT` y envía por broadcast en canal 1 la
+  secuencia SET_CHANNEL IDs 1..8 ON, SET_BRIGHTNESS (30 % con fader de 1 s,
+  100 % instantáneo), BLINK + GET_INFO, SEQ_CONTROL (JUMP/START/STOP) y OFF.
+  Compilar/cargar: `pio run -d examples/espnow_sender -t upload`.
 
 ## 9. Configuración web y modo CONFIG (`src/web_server`, `include/web_ui.h`)
 
@@ -241,30 +286,41 @@ INIT ──(pulsador mantenido al arrancar)──> CONFIG
   (1) (`WiFi.mode(WIFI_AP_STA)` para coexistir con ESP-NOW en el mismo canal).
 - Interfaz: HTML+CSS+JS embebido en PROGMEM (`web_ui.h`), sin recursos
   externos ni Internet; diseño móvil; sondeo de `/api/status` cada 2 s.
-  Muestra estado de los 8 LED, prueba manual ON/OFF/BLINK, estado de
-  comunicaciones (modo de enlace, DCC/ESP-NOW, contadores, anomalías, heap,
-  eventos), selector de modo de enlace **excluyente**:
+  Muestra estado de los 8 LED (incluido el brillo real 0..100 %), prueba
+  manual con deslizador de brillo 0..100 % y botones ON/OFF/BLINK, editor de
+  la secuencia (hasta 10 pasos × 8 canales con acciones Apagado / Encendido /
+  Flash TV / Flash fluorescente, añadir/quitar pasos) con controles Iniciar /
+  Detener / Saltar a paso, estado de comunicaciones (modo de enlace,
+  DCC/ESP-NOW, secuencia, contadores, anomalías, heap, eventos), selector de
+  modo de enlace **excluyente**:
   - Modo DCC: solo dirección DCC base (los canales 1..8 muestran base..base+7).
   - Modo ESP-NOW (nodo hijo): MAC del nodo root e ID del primer canal que
     controla este nodo (los canales muestran IDs first..first+7; todos los
     canales del root permitidos). La UI explica que es un nodo hijo de la
     malla en estrella que se registra al arrancar y envía latidos.
-  Por canal: comportamiento (fijo/parpadeo) y periodo. Además: selector de
-  **control de LEDs** (directo / tira WS2812B), sección **Actualización de
-  firmware (OTA)** con subida de `firmware.bin`, botones guardar, restaurar
-  predeterminados y reiniciar.
+  Por canal: comportamiento (fijo/parpadeo), periodo y tiempo de fader (ms).
+  Además: selector de **control de LEDs** (directo con PWM / tira WS2812B en
+  GPIO2), sección **Actualización de firmware (OTA)** con subida de
+  `firmware.bin`, botones guardar, restaurar predeterminados y reiniciar.
 - API (WebServer síncrono de arduino-esp32, atendido en `loop()`):
-  - `GET /` página; `GET /api/status` JSON completo (LED, comunicaciones,
-    configuración `linkMode/ledMode/dccBaseAddress/firstChannelId/rootMac/
-    channels`, eventos).
-  - `POST /api/test?ch=1..8&state=on|off|blink` prueba manual
+  - `GET /` página; `GET /api/status` JSON completo (LED con `bright`,
+    comunicaciones, `sequence {running, step, stepCount}`, configuración
+    `linkMode/ledMode/dccBaseAddress/firstChannelId/rootMac/channels
+    {behavior, period, fade}/seqCount/seqSteps`, eventos).
+  - `POST /api/test?ch=1..8&state=on|off|blink[&fade=ms]` prueba manual
     (`Source::kWeb`, no persiste).
+  - `POST /api/test?ch=1..8&bright=0..100[&fade=ms]` fija el brillo del canal
+    en caliente (`Source::kWeb`, no persiste; 0 apaga).
+  - `POST /api/sequence?op=start|stop|jump&step=0..9` controla la secuencia
+    aplicada en caliente (pruebas desde la web en modo CONFIG).
   - `POST /api/config` (form URL-encoded: `mode` 0/1, `ledmode` 0/1, `base`,
-    `rootmac`, `firstchan`, `behN`, `perN`): parseo estricto, validación con
+    `rootmac`, `firstchan`, `behN`, `perN`, `fadeN`, `seqcount` y
+    `s<step>c<canal>` 0..3): parseo estricto, validación con
     `ilum::validate` (400 con motivo si falla), guardado en NVS y aplicación
     en caliente a DCC, ESP-NOW, Lighting y `led_output` (`applyConfig`),
-    incluidos los cambios de modo de enlace y de control de LEDs.
-    `configSaves` solo cuenta escrituras efectivas.
+    incluidos los cambios de modo de enlace y de control de LEDs. Si se omite
+    `seqcount` se conserva la secuencia almacenada. `configSaves` solo cuenta
+    escrituras efectivas.
   - `POST /api/ota` (multipart, campo de archivo `firmware`): actualización OTA
     por HTTP con `Update.h` sobre la partición OTA inactiva (partición por
     defecto: `ota_0`/`ota_1` de 0x140000 = 1280 KB). El callback de subida
@@ -276,7 +332,7 @@ INIT ──(pulsador mantenido al arrancar)──> CONFIG
     pierden tramas puntuales) y la recepción de comandos se pausa hasta el
     reinicio.
   - `POST /api/reset` restaura valores predeterminados (modo DCC, LEDs
-    directos, base 1), guarda y aplica.
+    directos, base 1, fader 1000 ms, sin secuencia), guarda y aplica.
   - `POST /api/reboot` responde y reinicia tras 250 ms (sin `delay()`),
     saliendo del modo CONFIG.
 - El servidor solo responde en modo CONFIG; en modo NORMAL no hay AP.
@@ -299,9 +355,11 @@ INIT ──(pulsador mantenido al arrancar)──> CONFIG
   (tiempo maximo entre entradas consecutivas de `loop()`), contadores de
   comunicacion y configuracion. `ESP.getMinFreeHeap()` da el minimo historico
   de heap. Todo visible en el latido serie (cada 5 s) y en `/api/status`/UI.
-- Revision de concurrencia: ISR DCC solo mide flancos; callback ESP-NOW (tarea
-  WiFi) solo copia a `SpscRing`; `Diagnostics` y los manejadores web solo se
-  ejecutan en `loop()`; ninguna estructura se comparte sin atomics/cola.
+- Revision de concurrencia: ISR DCC solo mide flancos; ISR del timer de PWM
+  (`pwmIsr`, 20 kHz) solo lee `g_pwmLevels` bajo `portMUX_TYPE` y escribe los
+  registros GPIO; callback ESP-NOW (tarea WiFi) solo copia a `SpscRing`;
+  `Diagnostics` y los manejadores web solo se ejecutan en `loop()`; ninguna
+  estructura se comparte sin atomics/cola.
 - Errores de comunicacion (D7): DCC sin tramas > 3 s y ESP-NOW sin mensajes
   > 60 s registran aviso y conservan el estado de iluminacion; al reanudarse
   se registra la recuperacion. Fallos de inicializacion de radio (WiFi/ESP-NOW)

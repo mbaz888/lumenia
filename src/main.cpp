@@ -44,16 +44,62 @@ void dispatchPendingCommands(uint32_t nowMs) {
   uint8_t guard = 0;
   while (guard < commands::CommandQueue::kCapacity && g_commands.pop(cmd)) {
     ++guard;
-    const bool changed = g_lighting.command(cmd.channel) != cmd.action;
-    g_lighting.setCommand(cmd.channel, cmd.action, cmd.source, nowMs);
-    if (changed) {
-      diagnostics::logf(diagnostics::Level::kInfo,
-                        "[CMD] canal %u -> %s (%s)",
-                        static_cast<unsigned>(cmd.channel + 1),
-                        lighting::commandName(cmd.action),
-                        lighting::sourceName(cmd.source));
+    switch (cmd.kind) {
+      case commands::Kind::kChannelCommand: {
+        const bool changed = g_lighting.command(cmd.channel) != cmd.action;
+        g_lighting.setCommand(cmd.channel, cmd.action, cmd.source, nowMs,
+                              cmd.fadeMs);
+        if (changed) {
+          diagnostics::logf(diagnostics::Level::kInfo,
+                            "[CMD] canal %u -> %s (%s)",
+                            static_cast<unsigned>(cmd.channel + 1),
+                            lighting::commandName(cmd.action),
+                            lighting::sourceName(cmd.source));
+        }
+        break;
+      }
+
+      case commands::Kind::kBrightness:
+        g_lighting.setBrightness(cmd.channel, cmd.brightness, cmd.source,
+                                 nowMs, cmd.fadeMs);
+        break;
+
+      case commands::Kind::kSequence: {
+        if (cmd.sequenceOp ==
+            static_cast<uint8_t>(commands::SequenceOp::kStop)) {
+          g_lighting.stopSequence(nowMs);
+          diagnostics::log(diagnostics::Level::kInfo,
+                           "[CMD] secuencia detenida");
+        } else if (cmd.sequenceOp ==
+                   static_cast<uint8_t>(commands::SequenceOp::kStart)) {
+          if (g_lighting.startSequence(nowMs)) {
+            diagnostics::logf(diagnostics::Level::kInfo,
+                              "[CMD] secuencia iniciada (%u pasos)",
+                              static_cast<unsigned>(
+                                  g_lighting.sequenceStepCount()));
+          }
+        } else if (cmd.sequenceOp ==
+                   static_cast<uint8_t>(commands::SequenceOp::kJump)) {
+          if (g_lighting.jumpSequenceStep(cmd.sequenceStep, nowMs)) {
+            diagnostics::logf(diagnostics::Level::kInfo,
+                              "[CMD] secuencia -> paso %u",
+                              static_cast<unsigned>(cmd.sequenceStep + 1));
+          }
+        }
+        break;
+      }
     }
   }
+}
+
+// Calcula el brillo de salida de los 8 canales y lo traslada a led_output.
+void applyLightingLevels(uint32_t nowMs) {
+  g_lighting.tick(nowMs);
+  uint8_t levels[hardware::kChannelCount];
+  for (uint8_t i = 0; i < hardware::kChannelCount; ++i) {
+    levels[i] = g_lighting.outputBrightness(i);
+  }
+  led_output::applyLevels(levels);
 }
 
 // Devuelve una etiqueta legible para el motivo de reinicio.
@@ -204,7 +250,7 @@ void setup() {
   // Control de iluminacion: arranca con todos los canales apagados.
   g_lighting.begin(config_manager::data(), millis());
   led_output::begin(config_manager::data());
-  led_output::applyMask(g_lighting.tick(millis()));
+  applyLightingLevels(millis());
 
   // Transiciones iniciales de la maquina de estados.
   if (configRequested) {
@@ -260,11 +306,11 @@ void loop() {
   espnow_manager::update(now);
   dispatchPendingCommands(now);
 
-  // Control de iluminacion no bloqueante (ON/OFF/BLINK).
+  // Control de iluminacion no bloqueante (brillo, fader, parpadeo, secuencia).
 #if defined(LIGHTING_BENCH_TEST)
   bench_test::tick(g_lighting, now);
 #endif
-  led_output::applyMask(g_lighting.tick(now));
+  applyLightingLevels(now);
 
   // Estado RECOVERY: los valores predeterminados ya estan en RAM; se
   // registra la recuperacion y se pasa a funcionamiento normal.

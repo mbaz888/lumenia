@@ -196,13 +196,49 @@ void handleFrame(const RawFrame& frame, uint32_t nowMs) {
     case espnow_proto::kTypeSetChannel: {
       const uint16_t channelId = espnow_proto::channelIdFromData(msg);
       const uint8_t actionRaw = espnow_proto::actionFromData(msg);
+      const uint8_t fadeCode = espnow_proto::fadeCodeFromData(msg);
 
       commands::Command cmd{};
-      if (!commands::mapEspNowChannel(g_cfg, channelId, actionRaw, cmd)) {
+      if (!commands::mapEspNowChannel(g_cfg, channelId, actionRaw, fadeCode,
+                                      cmd)) {
         // ID de canal de otro nodo: se ignora en silencio (trafico normal si
         // el root usa difusion con numeracion global).
         return;
       }
+      if (g_queue == nullptr || !g_queue->push(cmd)) {
+        stats.espnowRejected++;
+        maybeLogReject(nowMs, "cola de comandos llena", frame.mac);
+        return;
+      }
+      markActivity(nowMs);
+      return;
+    }
+
+    case espnow_proto::kTypeSetBrightness: {
+      const uint16_t channelId = espnow_proto::channelIdFromData(msg);
+      const uint8_t brightness = espnow_proto::brightnessFromData(msg);
+      const uint8_t fadeCode = espnow_proto::fadeCodeFromData(msg);
+
+      commands::Command cmd{};
+      if (!commands::mapEspNowBrightness(g_cfg, channelId, brightness, fadeCode,
+                                         cmd)) {
+        return;  // ID de otro nodo
+      }
+      if (g_queue == nullptr || !g_queue->push(cmd)) {
+        stats.espnowRejected++;
+        maybeLogReject(nowMs, "cola de comandos llena", frame.mac);
+        return;
+      }
+      markActivity(nowMs);
+      return;
+    }
+
+    case espnow_proto::kTypeSeqControl: {
+      commands::Command cmd{};
+      cmd.kind = commands::Kind::kSequence;
+      cmd.source = lighting::Source::kEspNow;
+      cmd.sequenceOp = espnow_proto::seqOpFromData(msg);
+      cmd.sequenceStep = espnow_proto::seqStepFromData(msg);
       if (g_queue == nullptr || !g_queue->push(cmd)) {
         stats.espnowRejected++;
         maybeLogReject(nowMs, "cola de comandos llena", frame.mac);

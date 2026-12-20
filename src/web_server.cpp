@@ -92,7 +92,7 @@ String buildStatusJson(uint32_t nowMs) {
   const diagnostics::Stats& st = diagnostics::stats();
 
   String out;
-  out.reserve(2048);
+  out.reserve(4096);
 
   appendFormat(out,
                "{\"ok\":true,\"mode\":\"CONFIG\",\"uptimeMs\":%lu,"
@@ -124,22 +124,43 @@ String buildStatusJson(uint32_t nowMs) {
   out += ",\"channels\":[";
   for (uint8_t i = 0; i < ilum::kChannelCount; ++i) {
     if (i > 0) out += ',';
-    appendFormat(out, "{\"behavior\":%u,\"period\":%u}",
+    appendFormat(out, "{\"behavior\":%u,\"period\":%u,\"fade\":%u}",
                  static_cast<unsigned>(cfg.channels[i].behavior),
-                 static_cast<unsigned>(cfg.channels[i].blinkPeriodMs));
+                 static_cast<unsigned>(cfg.channels[i].blinkPeriodMs),
+                 static_cast<unsigned>(cfg.channels[i].fadeMs));
   }
 
-  out += "]},\"lighting\":[";
+  out += "],\"seqCount\":";
+  appendFormat(out, "%u", static_cast<unsigned>(cfg.sequenceStepCount));
+  out += ",\"seqSteps\":[";
+  for (uint8_t step = 0;
+       step < cfg.sequenceStepCount && step < ilum::kMaxSequenceSteps;
+       ++step) {
+    if (step > 0) out += ',';
+    out += '[';
+    for (uint8_t ch = 0; ch < ilum::kChannelCount; ++ch) {
+      if (ch > 0) out += ',';
+      appendFormat(out, "%u",
+                   static_cast<unsigned>(cfg.sequenceSteps[step].actions[ch]));
+    }
+    out += ']';
+  }
+  out += "]}";
+
+  out += ",\"lighting\":[";
   for (uint8_t i = 0; i < ilum::kChannelCount; ++i) {
     if (i > 0) out += ',';
     const bool on = (g_lighting != nullptr) && g_lighting->outputOn(i);
+    const uint8_t bright =
+        (g_lighting != nullptr) ? g_lighting->outputBrightness(i) : 0;
     const lighting::Command cmd =
         (g_lighting != nullptr) ? g_lighting->command(i) : lighting::Command::kOff;
     const lighting::Source src =
         (g_lighting != nullptr) ? g_lighting->source(i) : lighting::Source::kNone;
-    appendFormat(out, "{\"on\":%s,\"cmd\":\"%s\",\"src\":\"%s\"}",
-                 on ? "true" : "false", lighting::commandName(cmd),
-                 lighting::sourceName(src));
+    appendFormat(out,
+                 "{\"on\":%s,\"bright\":%u,\"cmd\":\"%s\",\"src\":\"%s\"}",
+                 on ? "true" : "false", static_cast<unsigned>(bright),
+                 lighting::commandName(cmd), lighting::sourceName(src));
   }
 
   out += "],\"dcc\":{";
@@ -163,8 +184,18 @@ String buildStatusJson(uint32_t nowMs) {
                static_cast<unsigned long>(st.espnowHeartbeats));
 
   appendFormat(out,
+               "\"sequence\":{\"running\":%s,\"step\":%u,"
+               "\"stepCount\":%u},"
                "\"stats\":{\"configLoadErrors\":%lu,\"configSaves\":%lu},"
                "\"events\":[",
+               (g_lighting != nullptr && g_lighting->sequenceRunning())
+                   ? "true"
+                   : "false",
+               static_cast<unsigned>(
+                   (g_lighting != nullptr) ? g_lighting->sequenceStep() : 0),
+               static_cast<unsigned>((g_lighting != nullptr)
+                                         ? g_lighting->sequenceStepCount()
+                                         : 0),
                static_cast<unsigned long>(st.configLoadErrors),
                static_cast<unsigned long>(st.configSaves));
 
@@ -233,7 +264,7 @@ void applyConfigToModules() {
   const ilum::ConfigData& cfg = config_manager::data();
   dcc_manager::applyConfig(cfg);
   espnow_manager::applyConfig(cfg);
-  if (g_lighting != nullptr) g_lighting->applyConfig(cfg);
+  if (g_lighting != nullptr) g_lighting->applyConfig(cfg, millis());
   led_output::applyConfig(cfg);
 }
 
@@ -251,6 +282,41 @@ void handleTest() {
     sendJsonError(400, "canal invalido");
     return;
   }
+  if (g_lighting == nullptr) {
+    sendJsonError(500, "iluminacion no disponible");
+    return;
+  }
+
+  // Override de fader opcional en ms (ausente = fader configurado del canal).
+  uint16_t fadeOverrideMs = lighting::kUseChannelFadeMs;
+  const String fadeText = g_server.arg("fade");
+  if (fadeText.length() > 0) {
+    long fadeValue = 0;
+    if (!parseLongStrict(fadeText, ilum::kMinFadeMs, ilum::kMaxFadeMs,
+                         fadeValue)) {
+      sendJsonError(400, "tiempo de fader invalido");
+      return;
+    }
+    fadeOverrideMs = static_cast<uint16_t>(fadeValue);
+  }
+
+  const uint8_t ch = static_cast<uint8_t>(channel - 1);
+
+  // Control directo de brillo (0..100 %); 0 apaga el canal.
+  const String brightText = g_server.arg("bright");
+  if (brightText.length() > 0) {
+    long brightValue = 0;
+    if (!parseLongStrict(brightText, 0, 100, brightValue)) {
+      sendJsonError(400, "brillo invalido (0..100)");
+      return;
+    }
+    g_lighting->setBrightness(ch, static_cast<uint8_t>(brightValue),
+                              lighting::Source::kWeb, millis(),
+                              fadeOverrideMs);
+    g_server.send(200, "application/json; charset=utf-8", "{\"ok\":true}");
+    return;
+  }
+
   const String state = g_server.arg("state");
   lighting::Command command = lighting::Command::kOff;
   if (state == "on") {
@@ -263,13 +329,52 @@ void handleTest() {
     sendJsonError(400, "estado invalido");
     return;
   }
+  g_lighting->setCommand(ch, command, lighting::Source::kWeb, millis(),
+                         fadeOverrideMs);
+  g_server.send(200, "application/json; charset=utf-8", "{\"ok\":true}");
+}
+
+// Control de la secuencia de iluminacion desde la web (pruebas en modo
+// CONFIG): op=start | stop | jump (con step=0..9).
+void handleSequence() {
   if (g_lighting == nullptr) {
     sendJsonError(500, "iluminacion no disponible");
     return;
   }
-  g_lighting->setCommand(static_cast<uint8_t>(channel - 1), command,
-                         lighting::Source::kWeb, millis());
-  g_server.send(200, "application/json; charset=utf-8", "{\"ok\":true}");
+  const String op = g_server.arg("op");
+  const uint32_t nowMs = millis();
+  if (op == "stop") {
+    g_lighting->stopSequence(nowMs);
+    diagnostics::log(diagnostics::Level::kInfo, "[WEB] Secuencia detenida");
+    g_server.send(200, "application/json; charset=utf-8", "{\"ok\":true}");
+    return;
+  }
+  if (op == "start") {
+    if (!g_lighting->startSequence(nowMs)) {
+      sendJsonError(400, "secuencia sin pasos");
+      return;
+    }
+    diagnostics::log(diagnostics::Level::kInfo, "[WEB] Secuencia iniciada");
+    g_server.send(200, "application/json; charset=utf-8", "{\"ok\":true}");
+    return;
+  }
+  if (op == "jump") {
+    long step = 0;
+    if (!parseLongStrict(g_server.arg("step"), 0, ilum::kMaxSequenceSteps - 1,
+                         step)) {
+      sendJsonError(400, "paso invalido");
+      return;
+    }
+    if (!g_lighting->jumpSequenceStep(static_cast<uint8_t>(step), nowMs)) {
+      sendJsonError(400, "paso fuera de la secuencia");
+      return;
+    }
+    diagnostics::logf(diagnostics::Level::kInfo,
+                      "[WEB] Secuencia -> paso %ld", step + 1);
+    g_server.send(200, "application/json; charset=utf-8", "{\"ok\":true}");
+    return;
+  }
+  sendJsonError(400, "operacion invalida");
 }
 
 void handleSaveConfig() {
@@ -354,6 +459,40 @@ void handleSaveConfig() {
       return;
     }
     candidate.channels[i].blinkPeriodMs = static_cast<uint16_t>(value);
+
+    std::snprintf(name, sizeof(name), "fade%u", i);
+    if (!parseLongStrict(g_server.arg(name), ilum::kMinFadeMs,
+                         ilum::kMaxFadeMs, value)) {
+      sendJsonError(400, "tiempo de fader invalido");
+      return;
+    }
+    candidate.channels[i].fadeMs = static_cast<uint16_t>(value);
+  }
+
+  // Secuencia de iluminacion (opcional): si se envia "seqcount" se
+  // reescriben los pasos activos; acciones s<step>c<canal> (0..3).
+  const String seqCountText = g_server.arg("seqcount");
+  if (seqCountText.length() > 0) {
+    if (!parseLongStrict(seqCountText, ilum::kMinSequenceSteps,
+                         ilum::kMaxSequenceSteps, value)) {
+      sendJsonError(400, "numero de pasos de secuencia invalido");
+      return;
+    }
+    candidate.sequenceStepCount = static_cast<uint8_t>(value);
+    std::memset(candidate.sequenceSteps, 0, sizeof(candidate.sequenceSteps));
+    for (uint8_t step = 0; step < candidate.sequenceStepCount; ++step) {
+      for (uint8_t ch = 0; ch < ilum::kChannelCount; ++ch) {
+        char name[16];
+        std::snprintf(name, sizeof(name), "s%uc%u", step, ch);
+        if (!parseLongStrict(g_server.arg(name), ilum::kSeqActionOff,
+                             ilum::kSeqActionFlashTube, value)) {
+          sendJsonError(400, "accion de secuencia invalida");
+          return;
+        }
+        candidate.sequenceSteps[step].actions[ch] =
+            static_cast<uint8_t>(value);
+      }
+    }
   }
 
   ilum::updateCrc(candidate);
@@ -467,6 +606,7 @@ void configureRoutes() {
   g_server.on("/", HTTP_GET, handleRoot);
   g_server.on("/api/status", HTTP_GET, handleStatus);
   g_server.on("/api/test", HTTP_POST, handleTest);
+  g_server.on("/api/sequence", HTTP_POST, handleSequence);
   g_server.on("/api/config", HTTP_POST, handleSaveConfig);
   g_server.on("/api/reset", HTTP_POST, handleReset);
   g_server.on("/api/reboot", HTTP_POST, handleReboot);

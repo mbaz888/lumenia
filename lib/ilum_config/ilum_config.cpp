@@ -36,11 +36,13 @@ void makeDefaults(ConfigData& cfg) {
   cfg.firstChannelId = kDefaultFirstChannelId;
   // rootMac queda a ceros (sin configurar hasta pasar a modo ESP-NOW).
 
+  cfg.sequenceStepCount = 0;
   for (uint8_t i = 0; i < kChannelCount; ++i) {
     cfg.channels[i].blinkPeriodMs = kDefaultBlinkPeriodMs;
+    cfg.channels[i].fadeMs = kDefaultFadeMs;
     cfg.channels[i].behavior = kBehaviorSteady;
-    cfg.channels[i].reserved = 0;
   }
+  // sequenceSteps queda a ceros (acciones OFF) por el memset inicial.
   updateCrc(cfg);
 }
 
@@ -67,11 +69,29 @@ bool validate(const ConfigData& cfg, ValidationError* error) {
       const bool blinkOk =
           ch.blinkPeriodMs >= kMinBlinkPeriodMs &&
           ch.blinkPeriodMs <= kMaxBlinkPeriodMs;
+      const bool fadeOk = ch.fadeMs <= kMaxFadeMs;
       const bool behaviorOk =
           ch.behavior == kBehaviorSteady || ch.behavior == kBehaviorBlink;
-      if (!blinkOk || !behaviorOk) {
+      if (!blinkOk || !fadeOk || !behaviorOk) {
         localError = ValidationError::kChannelField;
         break;
+      }
+    }
+  }
+
+  if (localError == ValidationError::kNone) {
+    if (cfg.sequenceStepCount > kMaxSequenceSteps) {
+      localError = ValidationError::kSequenceField;
+    } else {
+      for (uint8_t step = 0; step < cfg.sequenceStepCount; ++step) {
+        for (uint8_t ch = 0; ch < kChannelCount; ++ch) {
+          const uint8_t action = cfg.sequenceSteps[step].actions[ch];
+          if (action > kSeqActionFlashTube) {
+            localError = ValidationError::kSequenceField;
+            break;
+          }
+        }
+        if (localError != ValidationError::kNone) break;
       }
     }
   }
@@ -110,6 +130,7 @@ const char* validationErrorName(ValidationError error) {
     case ValidationError::kRootMac:      return "MAC del nodo root invalida";
     case ValidationError::kFirstChannel: return "ID de primer canal fuera de rango";
     case ValidationError::kChannelField: return "parametro de canal fuera de rango";
+    case ValidationError::kSequenceField: return "secuencia invalida";
   }
   return "desconocido";
 }

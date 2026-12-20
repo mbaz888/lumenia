@@ -60,6 +60,66 @@ void test_set_channel_roundtrip() {
   TEST_ASSERT_TRUE(espnow_proto::decode(raw, sizeof(msg), decoded) ==
                    espnow_proto::DecodeStatus::kOk);
   TEST_ASSERT_EQUAL_UINT16(65535, espnow_proto::channelIdFromData(decoded));
+  TEST_ASSERT_EQUAL_UINT8(0, espnow_proto::fadeCodeFromData(decoded));
+
+  // Override de fader en data[3].
+  espnow_proto::buildSetChannel(msg, 42, espnow_proto::kActionOn, 10, 20);
+  TEST_ASSERT_TRUE(espnow_proto::decode(raw, sizeof(msg), decoded) ==
+                   espnow_proto::DecodeStatus::kOk);
+  TEST_ASSERT_EQUAL_UINT8(20, espnow_proto::fadeCodeFromData(decoded));
+
+  espnow_proto::buildSetChannel(msg, 42, espnow_proto::kActionOn, 11, 255);
+  TEST_ASSERT_TRUE(espnow_proto::decode(raw, sizeof(msg), decoded) ==
+                   espnow_proto::DecodeStatus::kOk);
+  TEST_ASSERT_EQUAL_UINT8(255, espnow_proto::fadeCodeFromData(decoded));
+}
+
+void test_set_brightness_roundtrip() {
+  espnow_proto::Message msg{};
+  espnow_proto::buildSetBrightness(msg, 0x0102, 100, 255, 12);
+  TEST_ASSERT_EQUAL_UINT8(espnow_proto::kTypeSetBrightness, msg.type);
+
+  espnow_proto::Message decoded{};
+  const uint8_t* raw = reinterpret_cast<const uint8_t*>(&msg);
+  TEST_ASSERT_TRUE(espnow_proto::decode(raw, sizeof(msg), decoded) ==
+                   espnow_proto::DecodeStatus::kOk);
+  TEST_ASSERT_EQUAL_UINT16(0x0102, espnow_proto::channelIdFromData(decoded));
+  TEST_ASSERT_EQUAL_UINT8(100, espnow_proto::brightnessFromData(decoded));
+  TEST_ASSERT_EQUAL_UINT8(255, espnow_proto::fadeCodeFromData(decoded));
+  TEST_ASSERT_EQUAL_UINT16(12, decoded.sequence);
+
+  espnow_proto::buildSetBrightness(msg, 65535, 0, 5, 13);
+  TEST_ASSERT_TRUE(espnow_proto::decode(raw, sizeof(msg), decoded) ==
+                   espnow_proto::DecodeStatus::kOk);
+  TEST_ASSERT_EQUAL_UINT16(65535, espnow_proto::channelIdFromData(decoded));
+  TEST_ASSERT_EQUAL_UINT8(0, espnow_proto::brightnessFromData(decoded));
+  TEST_ASSERT_EQUAL_UINT8(5, espnow_proto::fadeCodeFromData(decoded));
+}
+
+void test_sequence_control_roundtrip() {
+  espnow_proto::Message msg{};
+  espnow_proto::Message decoded{};
+  const uint8_t* raw = reinterpret_cast<const uint8_t*>(&msg);
+
+  espnow_proto::buildSequenceControl(msg, espnow_proto::kSeqOpStart, 0, 20);
+  TEST_ASSERT_EQUAL_UINT8(espnow_proto::kTypeSeqControl, msg.type);
+  TEST_ASSERT_TRUE(espnow_proto::decode(raw, sizeof(msg), decoded) ==
+                   espnow_proto::DecodeStatus::kOk);
+  TEST_ASSERT_EQUAL_UINT8(espnow_proto::kSeqOpStart,
+                          espnow_proto::seqOpFromData(decoded));
+
+  espnow_proto::buildSequenceControl(msg, espnow_proto::kSeqOpStop, 0, 21);
+  TEST_ASSERT_TRUE(espnow_proto::decode(raw, sizeof(msg), decoded) ==
+                   espnow_proto::DecodeStatus::kOk);
+  TEST_ASSERT_EQUAL_UINT8(espnow_proto::kSeqOpStop,
+                          espnow_proto::seqOpFromData(decoded));
+
+  espnow_proto::buildSequenceControl(msg, espnow_proto::kSeqOpJump, 9, 22);
+  TEST_ASSERT_TRUE(espnow_proto::decode(raw, sizeof(msg), decoded) ==
+                   espnow_proto::DecodeStatus::kOk);
+  TEST_ASSERT_EQUAL_UINT8(espnow_proto::kSeqOpJump,
+                          espnow_proto::seqOpFromData(decoded));
+  TEST_ASSERT_EQUAL_UINT8(9, espnow_proto::seqStepFromData(decoded));
 }
 
 void test_announce_roundtrip() {
@@ -192,6 +252,28 @@ void test_decode_rejects_bad_payload() {
   std::memcpy(raw, &msg, sizeof(msg));
   TEST_ASSERT_TRUE(espnow_proto::decode(raw, sizeof(msg), decoded) ==
                    espnow_proto::DecodeStatus::kBadPayload);
+
+  // SET_BRIGHTNESS con brillo > 100 o channelId 0.
+  espnow_proto::buildSetBrightness(msg, 1, 101, 0, 1);
+  std::memcpy(raw, &msg, sizeof(msg));
+  TEST_ASSERT_TRUE(espnow_proto::decode(raw, sizeof(msg), decoded) ==
+                   espnow_proto::DecodeStatus::kBadPayload);
+
+  espnow_proto::buildSetBrightness(msg, 0, 50, 0, 1);
+  std::memcpy(raw, &msg, sizeof(msg));
+  TEST_ASSERT_TRUE(espnow_proto::decode(raw, sizeof(msg), decoded) ==
+                   espnow_proto::DecodeStatus::kBadPayload);
+
+  // SEQ_CONTROL con operacion invalida o paso fuera de rango.
+  espnow_proto::buildSequenceControl(msg, 3, 0, 1);
+  std::memcpy(raw, &msg, sizeof(msg));
+  TEST_ASSERT_TRUE(espnow_proto::decode(raw, sizeof(msg), decoded) ==
+                   espnow_proto::DecodeStatus::kBadPayload);
+
+  espnow_proto::buildSequenceControl(msg, espnow_proto::kSeqOpJump, 10, 1);
+  std::memcpy(raw, &msg, sizeof(msg));
+  TEST_ASSERT_TRUE(espnow_proto::decode(raw, sizeof(msg), decoded) ==
+                   espnow_proto::DecodeStatus::kBadPayload);
 }
 
 void test_decode_rejects_bad_crc() {
@@ -223,6 +305,8 @@ int main(int argc, char** argv) {
   UNITY_BEGIN();
   RUN_TEST(test_crc16_check_value);
   RUN_TEST(test_set_channel_roundtrip);
+  RUN_TEST(test_set_brightness_roundtrip);
+  RUN_TEST(test_sequence_control_roundtrip);
   RUN_TEST(test_announce_roundtrip);
   RUN_TEST(test_heartbeat_roundtrip);
   RUN_TEST(test_get_info_roundtrip);

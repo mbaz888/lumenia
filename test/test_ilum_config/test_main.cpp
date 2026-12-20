@@ -60,7 +60,15 @@ void test_defaults_are_valid() {
   for (uint8_t i = 0; i < ilum::kChannelCount; ++i) {
     TEST_ASSERT_EQUAL_UINT16(ilum::kDefaultBlinkPeriodMs,
                              cfg.channels[i].blinkPeriodMs);
+    TEST_ASSERT_EQUAL_UINT16(ilum::kDefaultFadeMs, cfg.channels[i].fadeMs);
     TEST_ASSERT_EQUAL_UINT8(ilum::kBehaviorSteady, cfg.channels[i].behavior);
+  }
+  TEST_ASSERT_EQUAL_UINT8(0, cfg.sequenceStepCount);
+  for (uint8_t step = 0; step < ilum::kMaxSequenceSteps; ++step) {
+    for (uint8_t ch = 0; ch < ilum::kChannelCount; ++ch) {
+      TEST_ASSERT_EQUAL_UINT8(ilum::kSeqActionOff,
+                              cfg.sequenceSteps[step].actions[ch]);
+    }
   }
 }
 
@@ -137,6 +145,56 @@ void test_channel_fields() {
 
   cfg = validConfig();
   cfg.channels[0].behavior = ilum::kBehaviorBlink;
+  TEST_ASSERT_TRUE(validateWithFreshCrc(cfg) == ilum::ValidationError::kNone);
+
+  // Fader: 0 (instantaneo) y maximo son validos; por encima no.
+  cfg = validConfig();
+  cfg.channels[7].fadeMs = ilum::kMinFadeMs;
+  TEST_ASSERT_TRUE(validateWithFreshCrc(cfg) == ilum::ValidationError::kNone);
+
+  cfg = validConfig();
+  cfg.channels[7].fadeMs = ilum::kMaxFadeMs;
+  TEST_ASSERT_TRUE(validateWithFreshCrc(cfg) == ilum::ValidationError::kNone);
+
+  cfg = validConfig();
+  cfg.channels[0].fadeMs = ilum::kMaxFadeMs + 1;
+  TEST_ASSERT_TRUE(validateWithFreshCrc(cfg) ==
+                   ilum::ValidationError::kChannelField);
+}
+
+void test_sequence_fields() {
+  // Secuencia valida de 2 pasos con las cuatro acciones.
+  ilum::ConfigData cfg = validConfig();
+  cfg.sequenceStepCount = 2;
+  cfg.sequenceSteps[0].actions[0] = ilum::kSeqActionOn;
+  cfg.sequenceSteps[0].actions[1] = ilum::kSeqActionFlashTv;
+  cfg.sequenceSteps[1].actions[2] = ilum::kSeqActionFlashTube;
+  cfg.sequenceSteps[1].actions[3] = ilum::kSeqActionOff;
+  TEST_ASSERT_TRUE(validateWithFreshCrc(cfg) == ilum::ValidationError::kNone);
+
+  // Numero de pasos fuera de rango.
+  cfg = validConfig();
+  cfg.sequenceStepCount = ilum::kMaxSequenceSteps + 1;
+  TEST_ASSERT_TRUE(validateWithFreshCrc(cfg) ==
+                   ilum::ValidationError::kSequenceField);
+
+  // Maximo de pasos permitido.
+  cfg = validConfig();
+  cfg.sequenceStepCount = ilum::kMaxSequenceSteps;
+  TEST_ASSERT_TRUE(validateWithFreshCrc(cfg) == ilum::ValidationError::kNone);
+
+  // Accion desconocida en un paso activo.
+  cfg = validConfig();
+  cfg.sequenceStepCount = 1;
+  cfg.sequenceSteps[0].actions[5] = 4;
+  TEST_ASSERT_TRUE(validateWithFreshCrc(cfg) ==
+                   ilum::ValidationError::kSequenceField);
+
+  // Los pasos inactivos no se validan.
+  cfg = validConfig();
+  cfg.sequenceStepCount = 1;
+  cfg.sequenceSteps[0].actions[0] = ilum::kSeqActionOn;
+  cfg.sequenceSteps[1].actions[0] = 9;
   TEST_ASSERT_TRUE(validateWithFreshCrc(cfg) == ilum::ValidationError::kNone);
 }
 
@@ -223,6 +281,7 @@ int main(int argc, char** argv) {
   RUN_TEST(test_link_mode_validated);
   RUN_TEST(test_led_mode_validated);
   RUN_TEST(test_channel_fields);
+  RUN_TEST(test_sequence_fields);
   RUN_TEST(test_dcc_mode_base_address);
   RUN_TEST(test_espnow_mode_root_mac_and_first_channel);
   RUN_TEST(test_mac_unicast_helper);

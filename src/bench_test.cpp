@@ -49,7 +49,7 @@ void applyStep(lighting::LightingManager& lighting, uint8_t step,
   if (step == 1) {
     for (uint8_t ch = 0; ch < ilum::kChannelCount; ++ch) {
       lighting.setCommand(ch, lighting::Command::kOn, lighting::Source::kBench,
-                          nowMs);
+                          nowMs, 0);
     }
   } else if (step >= 2 && step <= 9) {
     const uint8_t active = static_cast<uint8_t>(step - 2);
@@ -57,17 +57,17 @@ void applyStep(lighting::LightingManager& lighting, uint8_t step,
       lighting.setCommand(ch,
                           (ch == active) ? lighting::Command::kOn
                                          : lighting::Command::kOff,
-                          lighting::Source::kBench, nowMs);
+                          lighting::Source::kBench, nowMs, 0);
     }
   } else if (step == 11) {
     for (uint8_t ch = 0; ch < ilum::kChannelCount; ++ch) {
       lighting.setCommand(ch, lighting::Command::kBlink,
-                          lighting::Source::kBench, nowMs);
+                          lighting::Source::kBench, nowMs, 0);
     }
   } else {
     for (uint8_t ch = 0; ch < ilum::kChannelCount; ++ch) {
       lighting.setCommand(ch, lighting::Command::kOff,
-                          lighting::Source::kBench, nowMs);
+                          lighting::Source::kBench, nowMs, 0);
     }
   }
   diagnostics::logf(diagnostics::Level::kInfo, "[%s]", kSteps[step].name);

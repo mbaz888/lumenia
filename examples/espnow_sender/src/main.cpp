@@ -4,8 +4,11 @@
 // Muestra su MAC por USB CDC (registrarla como "MAC del nodo root" en el
 // nodo de iluminacion) y envia:
 //   - SET_CHANNEL ON para los IDs globales 1..8 (uno cada 1,5 s)
+//   - SET_BRIGHTNESS para IDs 1..8 (brillo 30 %, 100 % y 50 % con/sin fader)
 //   - SET_CHANNEL BLINK para IDs 1..8
 //   - GET_INFO
+//   - SEQ_CONTROL (saltar al paso 1, iniciar y detener la secuencia del nodo;
+//     requiere una secuencia guardada en el nodo)
 //   - SET_CHANNEL OFF para IDs 1..8
 // Recibe y muestra los ANNOUNCE (registro en la malla) y HEARTBEAT (latido)
 // de los nodos hijos (numeracion: firstChannelId).
@@ -65,6 +68,31 @@ void sendSetChannel(uint16_t channelId, espnow_proto::Action action) {
   Serial.printf("[seq %u] SET_CHANNEL id=%u action=%u -> %s\n", msg.sequence,
                 static_cast<unsigned>(channelId),
                 static_cast<unsigned>(action),
+                (err == ESP_OK) ? "enviada" : esp_err_to_name(err));
+}
+
+void sendSetBrightness(uint16_t channelId, uint8_t percent, uint8_t fadeCode) {
+  espnow_proto::Message msg{};
+  espnow_proto::buildSetBrightness(msg, channelId, percent, fadeCode,
+                                   ++g_sequence);
+  const esp_err_t err =
+      esp_now_send(kBroadcastMac, reinterpret_cast<const uint8_t*>(&msg),
+                   sizeof(msg));
+  Serial.printf("[seq %u] SET_BRIGHTNESS id=%u brillo=%u fadeCode=%u -> %s\n",
+                msg.sequence, static_cast<unsigned>(channelId),
+                static_cast<unsigned>(percent),
+                static_cast<unsigned>(fadeCode),
+                (err == ESP_OK) ? "enviada" : esp_err_to_name(err));
+}
+
+void sendSequenceControl(uint8_t op, uint8_t step) {
+  espnow_proto::Message msg{};
+  espnow_proto::buildSequenceControl(msg, op, step, ++g_sequence);
+  const esp_err_t err =
+      esp_now_send(kBroadcastMac, reinterpret_cast<const uint8_t*>(&msg),
+                   sizeof(msg));
+  Serial.printf("[seq %u] SEQ_CONTROL op=%u paso=%u -> %s\n", msg.sequence,
+                static_cast<unsigned>(op), static_cast<unsigned>(step),
                 (err == ESP_OK) ? "enviada" : esp_err_to_name(err));
 }
 
@@ -135,22 +163,56 @@ void loop() {
   if ((now - g_lastStepMs) < kStepIntervalMs) return;
   g_lastStepMs = now;
 
-  if (g_stepIndex < 8) {
-    // IDs globales 1..8 -> ON
-    sendSetChannel(static_cast<uint16_t>(g_stepIndex + 1),
-                   espnow_proto::kActionOn);
-  } else if (g_stepIndex == 8) {
-    // Todos a parpadeo
-    for (uint16_t id = 1; id <= 8; ++id) {
-      sendSetChannel(id, espnow_proto::kActionBlink);
-    }
-    sendGetInfo();
-  } else {
-    // Todos OFF
-    for (uint16_t id = 1; id <= 8; ++id) {
-      sendSetChannel(id, espnow_proto::kActionOff);
-    }
+  switch (g_stepIndex) {
+    case 0:
+    case 1:
+    case 2:
+    case 3:
+    case 4:
+    case 5:
+    case 6:
+    case 7:
+      // IDs globales 1..8 -> ON (con el fader configurado del canal)
+      sendSetChannel(static_cast<uint16_t>(g_stepIndex + 1),
+                     espnow_proto::kActionOn);
+      break;
+    case 8:
+      // Brillo 30 % en todos los canales con fader de 1 s (code 10).
+      for (uint16_t id = 1; id <= 8; ++id) {
+        sendSetBrightness(id, 30, 10);
+      }
+      break;
+    case 9:
+      // Brillo 100 % instantaneo (code 255).
+      for (uint16_t id = 1; id <= 8; ++id) {
+        sendSetBrightness(id, 100, 255);
+      }
+      break;
+    case 10:
+      // Todos a parpadeo y peticion de numeracion.
+      for (uint16_t id = 1; id <= 8; ++id) {
+        sendSetChannel(id, espnow_proto::kActionBlink);
+      }
+      sendGetInfo();
+      break;
+    case 11:
+      // Saltar al paso 1 de la secuencia configurada en el nodo (si existe).
+      sendSequenceControl(espnow_proto::kSeqOpJump, 1);
+      break;
+    case 12:
+      // Iniciar la secuencia desde el paso 0.
+      sendSequenceControl(espnow_proto::kSeqOpStart, 0);
+      break;
+    case 13:
+      // Detener la secuencia y apagar todos los canales.
+      sendSequenceControl(espnow_proto::kSeqOpStop, 0);
+      for (uint16_t id = 1; id <= 8; ++id) {
+        sendSetChannel(id, espnow_proto::kActionOff);
+      }
+      break;
+    default:
+      break;
   }
 
-  g_stepIndex = (g_stepIndex + 1) % 10;
+  g_stepIndex = (g_stepIndex + 1) % 14;
 }
