@@ -1,12 +1,15 @@
 // ============================================================================
 // ilum_config.h - Modelo de configuracion persistente (logica pura, sin Arduino)
 //
-// Version 2: los modos de control DCC y ESP-NOW son EXCLUYENTES.
+// Version 3: los modos de control DCC y ESP-NOW son EXCLUYENTES.
 //   - Modo DCC: se configura solo la direccion DCC base; los 8 canales usan
 //     las direcciones base .. base+7.
 //   - Modo ESP-NOW: se configura la MAC del nodo root y el ID del primer canal
 //     que controla este nodo (IDs globales first .. first+7). Todos los canales
 //     del nodo root estan permitidos.
+// Ademas se selecciona el modo de control de LEDs (ledMode):
+//   - Directo: 8 salidas GPIO (MOSFET) CN_LED1..CN_LED8.
+//   - WS2812B: tira de 8 LEDs en GPIO1 (un LED por canal, blanco fijo).
 //
 // Este modulo no depende del framework Arduino ni de NVS, de modo que puede
 // compilarse y probarse en host (entorno PlatformIO "native").
@@ -49,12 +52,18 @@ constexpr uint16_t kMinBlinkPeriodMs = 100;
 constexpr uint16_t kMaxBlinkPeriodMs = 60000;
 
 constexpr uint32_t kConfigMagic = 0x494C554D;  // "ILUM"
-constexpr uint16_t kConfigVersion = 2;
+constexpr uint16_t kConfigVersion = 3;
 
 // Modo de control de iluminacion (excluyente).
 enum LinkMode : uint8_t {
   kLinkModeDcc = 0,     // Ordenes por DCC (direccion base .. base+7)
   kLinkModeEspNow = 1,  // Ordenes ESP-NOW desde el nodo root
+};
+
+// Modo de control de los LEDs de salida.
+enum LedControlMode : uint8_t {
+  kLedModeDirect = 0,   // 8 salidas GPIO directas (MOSFET, CN_LED1..8)
+  kLedModeWs2812 = 1,   // Tira WS2812B de 8 LEDs en GPIO1 (blanco fijo)
 };
 
 // Comportamiento configurado de un canal cuando esta encendido.
@@ -75,8 +84,8 @@ struct ConfigData {
   uint32_t magic;           // kConfigMagic
   uint16_t version;         // kConfigVersion
   uint16_t size;            // sizeof(ConfigData)
-  uint8_t linkMode;         // LinkMode
-  uint8_t reserved;         // reservado (debe ser 0)
+  uint8_t linkMode;         // LinkMode (DCC / ESP-NOW)
+  uint8_t ledMode;          // LedControlMode (directo / WS2812B)
   uint16_t dccBaseAddress;  // modo DCC: direccion del canal 1 (base..base+7)
   uint16_t firstChannelId;  // modo ESP-NOW: ID global del canal 1 (first..+7)
   uint8_t rootMac[6];       // modo ESP-NOW: MAC del nodo root
@@ -96,6 +105,7 @@ enum class ValidationError : uint8_t {
   kSize,
   kCrc,
   kLinkMode,
+  kLedMode,
   kDccBase,
   kRootMac,
   kFirstChannel,
@@ -109,7 +119,7 @@ uint32_t crc32(const void* data, size_t length);
 void updateCrc(ConfigData& cfg);
 
 // Rellena cfg con los valores de fabrica (incluido el CRC):
-// modo DCC, base 1, parpadeo 1000 ms, comportamiento fijo.
+// modo DCC, LEDs directos, base 1, parpadeo 1000 ms, comportamiento fijo.
 void makeDefaults(ConfigData& cfg);
 
 // Valida integridad (magic/version/size/CRC) y rangos de los campos activos

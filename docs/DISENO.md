@@ -9,6 +9,7 @@ Esquemático: `HW/Schematic_DCC_decoder_LEDs_ESP32.png`.
 
 | Pin | GPIO | Función firmware | Notas |
 |-----|------|------------------|-------|
+| - | GPIO1 | WS2812B datos (modo tira) | Libre, no strapping; en modo directo no se usa |
 | 1 | GPIO5 | CN_LED2 (canal 2) | Cruce de pares compensado en firmware |
 | 2 | GPIO6 | CN_LED1 (canal 1) | |
 | 3 | GPIO7 | CN_LED4 (canal 4) | |
@@ -34,23 +35,26 @@ Mapeo lógico: índice 0..7 = canal 1..8 = CN_LED1..CN_LED8. Tabla en
 ## 2. Configuración persistente (`lib/ilum_config`, `src/config_manager`)
 
 - Almacenamiento: NVS `Preferences`, namespace `ilum`, clave `cfg`,
-  un único blob binario `ilum::ConfigData` (56 bytes, versión 2).
+  un único blob binario `ilum::ConfigData` (56 bytes, versión 3).
 - Modos de enlace **excluyentes** (`linkMode`): `0 = DCC`, `1 = ESP-NOW`.
-- Campos: `magic` ("ILUM"), `version`, `size`, `linkMode`, `reserved`,
+- Modo de control de LEDs (`ledMode`): `0 = directo` (8 GPIO, CN_LED1..8),
+  `1 = tira WS2812B` (8 LEDs en GPIO1).
+- Campos: `magic` ("ILUM"), `version`, `size`, `linkMode`, `ledMode`,
   `dccBaseAddress` (modo DCC: dirección del canal 1; canal i = base + i,
   rango 1..2037), `firstChannelId` (modo ESP-NOW: ID global del canal 1;
   IDs first..first+7, rango 1..65528), `rootMac` (modo ESP-NOW: MAC unicast
   del nodo root), 8 × `ChannelConfig` (`blinkPeriodMs` 100..60000,
   `behavior` steady/blink), `crc32` (CRC-32). Canal de radio fijo:
   `ilum::kRadioChannel = 1` (ya no es configurable).
-- Valores por defecto: modo DCC, base 1 (direcciones 1..8), `firstChannelId`
-  1, `rootMac` a ceros, parpadeo 1000 ms, comportamiento fijo.
+- Valores por defecto: modo DCC, LEDs directos, base 1 (direcciones 1..8),
+  `firstChannelId` 1, `rootMac` a ceros, parpadeo 1000 ms, comportamiento fijo.
 - `validate()` comprueba magic, versión, tamaño, CRC-32, campos de canal y los
   campos del modo activo (DCC: `dccBaseAddress`; ESP-NOW: `rootMac` unicast y
-  `firstChannelId`). Una configuración almacenada inválida nunca se aplica: se
-  usan los valores por defecto en RAM y se pasa por el estado RECOVERY. Una
-  configuración v1 previa se detecta como versión no soportada y cae a
-  valores por defecto; al guardar desde la web se persiste en v2.
+  `firstChannelId`; siempre `ledMode`). Una configuración almacenada inválida
+  nunca se aplica: se usan los valores por defecto en RAM y se pasa por el
+  estado RECOVERY. Configuraciones v1/v2 previas se detectan como versión no
+  soportada y caen a valores por defecto; al guardar desde la web se persiste
+  en v3.
 - Primer arranque (sin clave en NVS): se guardan los valores por defecto una
   única vez. Configuración corrupta: no se sobrescribe automáticamente.
 - Escritura solo explícita (`save()`) y se omite si el contenido no ha cambiado
@@ -121,6 +125,16 @@ INIT ──(pulsador mantenido al arrancar)──> CONFIG
   que incluye el cruce de pares del esquemático.
 - Puntos de extensión futuros (secuencias aleatorias, presencia, fundido):
   ampliar `Command`/`evaluateOutput()` manteniendo `tick()`/`outputMask()`.
+- Etapa de salida (`src/led_output`): convierte la máscara del LightingManager
+  en salidas físicas según `cfg.ledMode`:
+  - Directo: escribe los 8 GPIO solo cuando cambia la máscara.
+  - WS2812B: tira de 8 LEDs en GPIO1 (un LED por canal, blanco fijo
+    `0xFFFFFF`, apagado `0`), con Adafruit NeoPixel 1.16.0 (RMT en ESP32-C3).
+    Las salidas MOSFET directas se mantienen apagadas.
+  - Al cambiar de modo en caliente se apaga la salida anterior, se prepara la
+    nueva y se fuerza el refresco completo con el estado actual de los canales.
+  - `show()` de la tira tarda ~0,25 ms (RMT bloqueante), solo al cambiar la
+    máscara (2 Hz como máximo en parpadeo).
 - Entorno `bench`: `~/.platformio/penv/bin/pio run -e bench -t upload` carga
   una secuencia automática de verificación en placa (todos OFF, todos ON,
   canal 1..8 individualmente, todos BLINK). Solo para banco.
@@ -229,22 +243,34 @@ INIT ──(pulsador mantenido al arrancar)──> CONFIG
     controla este nodo (los canales muestran IDs first..first+7; todos los
     canales del root permitidos). La UI explica que es un nodo hijo de la
     malla en estrella que se registra al arrancar y envía latidos.
-  Por canal: comportamiento (fijo/parpadeo) y periodo. Botones guardar,
-  restaurar predeterminados y reiniciar.
+  Por canal: comportamiento (fijo/parpadeo) y periodo. Además: selector de
+  **control de LEDs** (directo / tira WS2812B), sección **Actualización de
+  firmware (OTA)** con subida de `firmware.bin`, botones guardar, restaurar
+  predeterminados y reiniciar.
 - API (WebServer síncrono de arduino-esp32, atendido en `loop()`):
   - `GET /` página; `GET /api/status` JSON completo (LED, comunicaciones,
-    configuración `linkMode/dccBaseAddress/firstChannelId/rootMac/channels`,
-    eventos).
+    configuración `linkMode/ledMode/dccBaseAddress/firstChannelId/rootMac/
+    channels`, eventos).
   - `POST /api/test?ch=1..8&state=on|off|blink` prueba manual
     (`Source::kWeb`, no persiste).
-  - `POST /api/config` (form URL-encoded: `mode` 0/1, `base`, `rootmac`,
-    `firstchan`, `behN`, `perN`): parseo estricto, validación con
+  - `POST /api/config` (form URL-encoded: `mode` 0/1, `ledmode` 0/1, `base`,
+    `rootmac`, `firstchan`, `behN`, `perN`): parseo estricto, validación con
     `ilum::validate` (400 con motivo si falla), guardado en NVS y aplicación
-    en caliente a DCC, ESP-NOW y Lighting (`applyConfig`), incluido el cambio
-    de modo (uno se detiene y el otro arranca). `configSaves` solo cuenta
-    escrituras efectivas.
-  - `POST /api/reset` restaura valores predeterminados (modo DCC, base 1),
-    guarda y aplica.
+    en caliente a DCC, ESP-NOW, Lighting y `led_output` (`applyConfig`),
+    incluidos los cambios de modo de enlace y de control de LEDs.
+    `configSaves` solo cuenta escrituras efectivas.
+  - `POST /api/ota` (multipart, campo de archivo `firmware`): actualización OTA
+    por HTTP con `Update.h` sobre la partición OTA inactiva (partición por
+    defecto: `ota_0`/`ota_1` de 0x140000 = 1280 KB). El callback de subida
+    llama a `esp_task_wdt_reset()` en cada bloque (la subida bloquea `loop()`
+    mientras dura; se pausa el sondeo de la web). Al terminar correctamente
+    responde `{"ok":true,"reboot":true}` y se reinicia tras 800 ms. Una imagen
+    inválida o incompleta se rechaza con error 500 y no cambia la partición de
+    arranque. Durante la escritura en flash la ISR DCC queda enmascarada (se
+    pierden tramas puntuales) y la recepción de comandos se pausa hasta el
+    reinicio.
+  - `POST /api/reset` restaura valores predeterminados (modo DCC, LEDs
+    directos, base 1), guarda y aplica.
   - `POST /api/reboot` responde y reinicia tras 250 ms (sin `delay()`),
     saliendo del modo CONFIG.
 - El servidor solo responde en modo CONFIG; en modo NORMAL no hay AP.

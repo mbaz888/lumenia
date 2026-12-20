@@ -35,6 +35,11 @@ constexpr uint8_t kChannelPins[kChannelCount] = {
 // Nivel de GPIO que enciende el LED (MOSFET low-side activo a nivel alto).
 constexpr bool kLedActiveHigh = true;
 
+// Modo WS2812B: tira de 8 LEDs (uno por canal) en GPIO1. GPIO1 esta libre y
+// no es un pin de strapping. En modo directo no se configura ni se usa.
+constexpr uint8_t kWs2812Pin = 1;
+constexpr uint8_t kWs2812LedCount = kChannelCount;
+
 // LED indicador rojo: +5V -> LED -> R4 2k2 -> GPIO0 (se enciende con LOW).
 constexpr uint8_t kStatusLedPin = 0;
 constexpr bool kStatusLedActiveLow = true;

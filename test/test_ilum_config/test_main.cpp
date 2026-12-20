@@ -50,6 +50,7 @@ void test_defaults_are_valid() {
   TEST_ASSERT_EQUAL_UINT16(ilum::kConfigVersion, cfg.version);
   TEST_ASSERT_EQUAL_UINT16(sizeof(ilum::ConfigData), cfg.size);
   TEST_ASSERT_EQUAL_UINT8(ilum::kLinkModeDcc, cfg.linkMode);
+  TEST_ASSERT_EQUAL_UINT8(ilum::kLedModeDirect, cfg.ledMode);
   TEST_ASSERT_EQUAL_UINT16(ilum::kDefaultDccBaseAddress, cfg.dccBaseAddress);
   TEST_ASSERT_EQUAL_UINT16(ilum::kDefaultFirstChannelId, cfg.firstChannelId);
 
@@ -101,6 +102,21 @@ void test_link_mode_validated() {
   ilum::ConfigData cfg = validConfig();
   cfg.linkMode = 2;
   TEST_ASSERT_TRUE(validateWithFreshCrc(cfg) == ilum::ValidationError::kLinkMode);
+}
+
+void test_led_mode_validated() {
+  ilum::ConfigData cfg = validConfig();
+  cfg.ledMode = ilum::kLedModeWs2812;
+  TEST_ASSERT_TRUE(validateWithFreshCrc(cfg) == ilum::ValidationError::kNone);
+
+  cfg = validConfig();
+  cfg.ledMode = 2;
+  TEST_ASSERT_TRUE(validateWithFreshCrc(cfg) == ilum::ValidationError::kLedMode);
+
+  // Ambos modos de enlace aceptan cualquier modo de LEDs.
+  cfg = espNowConfig();
+  cfg.ledMode = ilum::kLedModeWs2812;
+  TEST_ASSERT_TRUE(validateWithFreshCrc(cfg) == ilum::ValidationError::kNone);
 }
 
 void test_channel_fields() {
@@ -205,6 +221,7 @@ int main(int argc, char** argv) {
   RUN_TEST(test_crc_matches_standard_check_value);
   RUN_TEST(test_header_errors);
   RUN_TEST(test_link_mode_validated);
+  RUN_TEST(test_led_mode_validated);
   RUN_TEST(test_channel_fields);
   RUN_TEST(test_dcc_mode_base_address);
   RUN_TEST(test_espnow_mode_root_mac_and_first_channel);

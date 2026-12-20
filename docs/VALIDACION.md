@@ -125,7 +125,40 @@ Marcar cada prueba como OK / FALLO con observaciones.
   CRC/validacion invalida: evento `[CFG] Configuracion en NVS invalida (...)`
   → `INIT -> RECOVERY` → `RECOVERY -> NORMAL` con valores por defecto.
 
-## 5. Integracion y larga duracion (H6)
+## 5. Control de LEDs WS2812B y OTA (config v3)
+
+- [ ] **T27. Migracion de configuracion**: al flashear la version v3 sobre una
+  NVS con config v2 aparece `[CFG] Configuracion en NVS invalida (...)` y se
+  cargan los valores por defecto v3 (LEDs directos, modo DCC). Pulsar Guardar
+  o Restaurar en la web persiste la v3; tras reiniciar aparece
+  `[CFG] Configuracion v3 cargada de NVS (modo DCC)`.
+- [ ] **T28. Modo WS2812B**: en la web seleccionar "Tira WS2812B (8 LEDs en
+  GPIO1)" y guardar. Log `[LED] Salida WS2812B activa (GPIO1, 8 LEDs)`. Las
+  salidas MOSFET directas (CN_LED1..8) deben quedar apagadas. Con la tira
+  conectada en GPIO1 (DIN), VIN a +5 V y GND comun: probar ON/OFF/BLINK de
+  cada canal; el LED i de la tira se enciende en blanco y parpadea con el
+  comportamiento configurado. Los 8 LEDs parpadean simultaneamente sin bloqueo.
+- [ ] **T29. Cambio en caliente de modo de LEDs**: con canales encendidos,
+  volver a "LEDs directos" y guardar: la tira se apaga (log `[LED] Salida
+  directa activa (8 GPIO)`) y las salidas directas reflejan el estado actual.
+  Volver a WS2812B sin reiniciar.
+- [ ] **T30. WS2812B con DCC/ESP-NOW**: en modo WS2812B verificar que los
+  comandos del modo de enlace activo (DCC o ESP-NOW) encienden/apagan/parpadean
+  los LEDs de la tira.
+- [ ] **T31. OTA valida**: compilar (`pio run -e esp32c3`), entrar en modo
+  CONFIG, abrir la web, seleccionar `.pio/build/esp32c3/firmware.bin` en
+  "Actualización de firmware (OTA)" y pulsar "Actualizar firmware". Deben
+  aparecer los logs `[OTA] Subida de firmware iniciada`, `[OTA] Firmware
+  instalado (<bytes> bytes)` y `[WEB] Reinicio solicitado desde la web`; el
+  dispositivo reinicia con el firmware nuevo y con la configuracion NVS intacta.
+  (Con el entorno `configmode` vuelve a arrancar en CONFIG; con `esp32c3`
+  vuelve a NORMAL o CONFIG segun SW1.)
+- [ ] **T32. OTA invalida**: subir un archivo que no sea una imagen de
+  aplicacion (p. ej. un texto renombrado a .bin) → error 500 en la web, log
+  `[OTA] Actualizacion fallida (...)`; tras reiniciar manualmente sigue
+  arrancando el firmware anterior.
+
+## 6. Integracion y larga duracion (H6)
 
 - [ ] **T24. Simultaneidad**: con DCC, ESP-NOW y web activos a la vez, dejar
   la placa funcionando 24–72 h (alimentacion real de la maqueta). Durante la
@@ -154,3 +187,4 @@ Marcar cada prueba como OK / FALLO con observaciones.
 | T9..T15 | pendiente | |
 | T16..T23 | pendiente | |
 | T24..T26 | pendiente | |
+| T27..T32 | pendiente | |

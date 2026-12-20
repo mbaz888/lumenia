@@ -5,9 +5,11 @@
 #include "web_server.h"
 
 #include <Arduino.h>
+#include <Update.h>
 #include <WebServer.h>
 #include <WiFi.h>
 #include <esp_system.h>
+#include <esp_task_wdt.h>
 #include <esp_wifi.h>
 
 #include <cstdarg>
@@ -19,6 +21,7 @@
 #include "dcc_manager.h"
 #include "diagnostics.h"
 #include "espnow_manager.h"
+#include "led_output.h"
 #include "web_ui.h"
 
 namespace web_server {
@@ -26,11 +29,16 @@ namespace web_server {
 namespace {
 
 constexpr uint32_t kRebootDelayMs = 250;
+constexpr uint32_t kOtaRebootDelayMs = 800;  // margen para enviar la respuesta
 
 WebServer g_server(80);
 lighting::LightingManager* g_lighting = nullptr;
 bool g_rebootRequested = false;
 uint32_t g_rebootRequestMs = 0;
+uint32_t g_rebootDelayMs = kRebootDelayMs;
+bool g_otaSuccess = false;
+bool g_otaHadError = false;
+uint32_t g_otaBytes = 0;
 
 // --- Utilidades de respuesta -------------------------------------------------
 
@@ -90,7 +98,7 @@ String buildStatusJson(uint32_t nowMs) {
                "{\"ok\":true,\"mode\":\"CONFIG\",\"uptimeMs\":%lu,"
                "\"heap\":%u,\"minHeap\":%u,\"loopMaxUs\":%lu,"
                "\"loopIterations\":%lu,\"config\":{\"dirty\":%s,"
-               "\"linkMode\":%u,\"dccBaseAddress\":%u,"
+               "\"linkMode\":%u,\"ledMode\":%u,\"dccBaseAddress\":%u,"
                "\"firstChannelId\":%u,\"rootMac\":",
                static_cast<unsigned long>(nowMs),
                static_cast<unsigned>(ESP.getFreeHeap()),
@@ -98,7 +106,7 @@ String buildStatusJson(uint32_t nowMs) {
                static_cast<unsigned long>(st.loopMaxUs),
                static_cast<unsigned long>(st.loopIterations),
                config_manager::isDirty() ? "true" : "false", cfg.linkMode,
-               static_cast<unsigned>(cfg.dccBaseAddress),
+               cfg.ledMode, static_cast<unsigned>(cfg.dccBaseAddress),
                static_cast<unsigned>(cfg.firstChannelId));
 
   bool rootMacSet = false;
@@ -226,6 +234,7 @@ void applyConfigToModules() {
   dcc_manager::applyConfig(cfg);
   espnow_manager::applyConfig(cfg);
   if (g_lighting != nullptr) g_lighting->applyConfig(cfg);
+  led_output::applyConfig(cfg);
 }
 
 // --- Manejadores HTTP --------------------------------------------------------
@@ -267,12 +276,19 @@ void handleSaveConfig() {
   ilum::ConfigData candidate = config_manager::mutableData();
   long value = 0;
 
-  // Modo de enlace excluyente: 0 = DCC, 1 = ESP-NOW (nodo root).
+  // Modo de enlace excluyente: 0 = DCC, 1 = ESP-NOW (nodo hijo).
   if (!parseLongStrict(g_server.arg("mode"), 0, 1, value)) {
     sendJsonError(400, "modo de enlace invalido");
     return;
   }
   candidate.linkMode = static_cast<uint8_t>(value);
+
+  // Modo de control de LEDs: 0 = directo (GPIO), 1 = tira WS2812B.
+  if (!parseLongStrict(g_server.arg("ledmode"), 0, 1, value)) {
+    sendJsonError(400, "modo de control de LEDs invalido");
+    return;
+  }
+  candidate.ledMode = static_cast<uint8_t>(value);
 
   // Direccion DCC base (obligatoria en modo DCC; opcional/validada si se envia).
   {
@@ -379,7 +395,70 @@ void handleReset() {
 void handleReboot() {
   g_rebootRequested = true;
   g_rebootRequestMs = millis();
+  g_rebootDelayMs = kRebootDelayMs;
   g_server.send(200, "application/json; charset=utf-8", "{\"ok\":true}");
+}
+
+// --- Actualizacion OTA por HTTP (subida de firmware.bin en modo CONFIG) ------
+
+void handleOtaUpload() {
+  HTTPUpload& upload = g_server.upload();
+
+  if (upload.status == UPLOAD_FILE_START) {
+    g_otaSuccess = false;
+    g_otaHadError = false;
+    g_otaBytes = 0;
+    diagnostics::log(diagnostics::Level::kInfo,
+                     "[OTA] Subida de firmware iniciada");
+    if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
+      g_otaHadError = true;
+      diagnostics::logf(diagnostics::Level::kError,
+                        "[OTA] Update.begin fallo (%s)", Update.errorString());
+    }
+  } else if (upload.status == UPLOAD_FILE_WRITE) {
+    // La subida se procesa dentro de handleClient() y puede bloquear loop()
+    // varios segundos: alimentar el watchdog en cada bloque recibido.
+    esp_task_wdt_reset();
+    g_otaBytes += upload.currentSize;
+    if (!g_otaHadError) {
+      if (Update.write(upload.buf, upload.currentSize) != upload.currentSize) {
+        g_otaHadError = true;
+        diagnostics::logf(diagnostics::Level::kError,
+                          "[OTA] Escritura fallo (%s)", Update.errorString());
+      }
+    }
+  } else if (upload.status == UPLOAD_FILE_END) {
+    esp_task_wdt_reset();
+    if (!g_otaHadError && Update.end(true)) {
+      g_otaSuccess = true;
+      diagnostics::logf(diagnostics::Level::kInfo,
+                        "[OTA] Firmware instalado (%lu bytes)",
+                        static_cast<unsigned long>(g_otaBytes));
+    } else {
+      g_otaHadError = true;
+      diagnostics::logf(diagnostics::Level::kError,
+                        "[OTA] Actualizacion fallida (%s)",
+                        Update.errorString());
+      Update.abort();
+    }
+  } else if (upload.status == UPLOAD_FILE_ABORTED) {
+    Update.abort();
+    g_otaHadError = true;
+    diagnostics::log(diagnostics::Level::kWarn, "[OTA] Subida cancelada");
+  }
+}
+
+void handleOtaComplete() {
+  if (g_otaSuccess && !g_otaHadError && !Update.hasError()) {
+    g_server.send(200, "application/json; charset=utf-8",
+                  "{\"ok\":true,\"reboot\":true}");
+    g_rebootRequested = true;
+    g_rebootRequestMs = millis();
+    g_rebootDelayMs = kOtaRebootDelayMs;
+  } else {
+    sendJsonError(500, Update.hasError() ? Update.errorString()
+                                         : "actualizacion fallida");
+  }
 }
 
 void handleNotFound() { sendJsonError(404, "no encontrado"); }
@@ -391,6 +470,7 @@ void configureRoutes() {
   g_server.on("/api/config", HTTP_POST, handleSaveConfig);
   g_server.on("/api/reset", HTTP_POST, handleReset);
   g_server.on("/api/reboot", HTTP_POST, handleReboot);
+  g_server.on("/api/ota", HTTP_POST, handleOtaComplete, handleOtaUpload);
   g_server.onNotFound(handleNotFound);
 }
 
@@ -403,6 +483,10 @@ void begin(const ilum::ConfigData& cfg, lighting::LightingManager& lighting,
   g_lighting = &lighting;
   g_rebootRequested = false;
   g_rebootRequestMs = 0;
+  g_rebootDelayMs = kRebootDelayMs;
+  g_otaSuccess = false;
+  g_otaHadError = false;
+  g_otaBytes = 0;
 
   const uint64_t mac = ESP.getEfuseMac();
   char ssid[20];
@@ -434,7 +518,7 @@ void begin(const ilum::ConfigData& cfg, lighting::LightingManager& lighting,
 
 void update(uint32_t nowMs) {
   g_server.handleClient();
-  if (g_rebootRequested && (nowMs - g_rebootRequestMs) >= kRebootDelayMs) {
+  if (g_rebootRequested && (nowMs - g_rebootRequestMs) >= g_rebootDelayMs) {
     diagnostics::log(diagnostics::Level::kInfo,
                      "[WEB] Reinicio solicitado desde la web");
     ESP.restart();

@@ -8,7 +8,10 @@ malla en estrella, con modo de configuración web por WiFi.
 
 - 8 canales independientes con estados OFF / ON / BLINK (no bloqueante con
   `millis()`), comportamiento fijo o parpadeo y periodo configurables por canal.
-- **Modos de control excluyentes**:
+- **Modos de control de LEDs** (seleccionables en la web):
+  - **Directo**: 8 salidas GPIO (MOSFET low-side, CN_LED1..CN_LED8).
+  - **WS2812B**: tira de 8 LEDs en GPIO1 (un LED por canal, blanco fijo).
+- **Modos de enlace excluyentes**:
   - **DCC**: una dirección base; los canales 1..8 usan `base .. base+7`
     (accesorios básicos 1..2044, decodificación con NmraDcc).
   - **ESP-NOW (nodo hijo)**: malla en estrella con un nodo root; el hijo conoce
@@ -17,6 +20,8 @@ malla en estrella, con modo de configuración web por WiFi.
 - **Modo configuración web**: punto de acceso WiFi propio sin Internet, página
   móvil para ver los LED, pruebas manuales, configuración, guardar, restaurar
   valores por defecto y reiniciar.
+- **Programación OTA**: actualización de firmware subiendo `firmware.bin` desde
+  la propia página de configuración (particiones OTA app0/app1 de 1280 KB).
 - Configuración persistente en NVS con CRC-32, valores por defecto y
   recuperación ante configuración inválida.
 - Diagnóstico: registro de eventos, contadores, heap mínimo, latencia máxima del
@@ -31,14 +36,16 @@ malla en estrella, con modo de configuración web por WiFi.
 - Salidas LED: MOSFET N low-side en GPIO5,6,7,8,9,10,20,21 con cruce de pares
   compensado en firmware (ver tabla GPIO en `docs/DISENO.md`). LED indicador
   rojo en GPIO0 (activo bajo).
+- Tira WS2812B (modo tira): línea de datos en GPIO1 (libre, no strapping),
+  8 LEDs (canal i = LED i). En modo directo GPIO1 no se usa.
 - Alimentación: 12 V en `CN_12V` → 78M05 → +5 V → placa.
 
 ## Estructura del proyecto
 
 ```
-src/            aplicacion (main, hardware, config_manager, diagnostics,
-                app_fsm, dcc_manager, espnow_manager, web_server, web_ui.h,
-                bench_test)
+src/            aplicacion (main, hardware, led_output, config_manager,
+                diagnostics, app_fsm, dcc_manager, espnow_manager,
+                web_server, web_ui.h, bench_test)
 lib/
   ilum_config/  modelo de configuracion v2, CRC y validacion (logica pura)
   ilum_lighting/LightingManager ON/OFF/BLINK (logica pura)
@@ -90,12 +97,25 @@ apagados.
 2. Conectar el móvil/PC al WiFi **`ILUM-XXXX`** (XXXX = últimos hex de la MAC)
    con contraseña **`ilum1234`**.
 3. Abrir **http://192.168.4.1**.
-4. Desde la página: ver estado de los LED, probar ON/OFF/BLINK, elegir modo de
-   enlace (DCC o ESP-NOW nodo hijo), configurar dirección base o MAC del root +
-   primer ID de canal, comportamiento/periodo por canal, guardar, restaurar
-   valores por defecto o reiniciar (salir de CONFIG).
+4. Desde la página: ver estado de los LED, probar ON/OFF/BLINK, elegir el modo
+   de control de LEDs (directo o tira WS2812B), elegir modo de enlace (DCC o
+   ESP-NOW nodo hijo), configurar dirección base o MAC del root + primer ID de
+   canal, comportamiento/periodo por canal, guardar, restaurar valores por
+   defecto o reiniciar (salir de CONFIG).
 
 En modo CONFIG la recepción DCC y ESP-NOW sigue activa (mismo canal de radio 1).
+
+### Actualización OTA
+
+1. Compilar el firmware (`pio run -e esp32c3`); el archivo a subir es
+   `.pio/build/esp32c3/firmware.bin` (no usar `firmware.factory.bin`).
+2. Entrar en modo CONFIG (SW1 pulsado al arrancar), conectar al AP y abrir la
+   página web.
+3. En la sección **Actualización de firmware (OTA)**, seleccionar el
+   `firmware.bin` y pulsar **Actualizar firmware**.
+4. El dispositivo valida la imagen, la instala en la partición OTA inactiva,
+   responde y se reinicia con el nuevo firmware. Durante la subida se alimenta
+   el watchdog; la recepción DCC/ESP-NOW se pausa mientras se escribe el flash.
 
 ### Protocolo ESP-NOW
 

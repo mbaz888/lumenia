@@ -31,6 +31,7 @@ void makeDefaults(ConfigData& cfg) {
   cfg.version = kConfigVersion;
   cfg.size = static_cast<uint16_t>(sizeof(ConfigData));
   cfg.linkMode = kLinkModeDcc;
+  cfg.ledMode = kLedModeDirect;
   cfg.dccBaseAddress = kDefaultDccBaseAddress;
   cfg.firstChannelId = kDefaultFirstChannelId;
   // rootMac queda a ceros (sin configurar hasta pasar a modo ESP-NOW).
@@ -56,6 +57,8 @@ bool validate(const ConfigData& cfg, ValidationError* error) {
     localError = ValidationError::kCrc;
   } else if (cfg.linkMode != kLinkModeDcc && cfg.linkMode != kLinkModeEspNow) {
     localError = ValidationError::kLinkMode;
+  } else if (cfg.ledMode != kLedModeDirect && cfg.ledMode != kLedModeWs2812) {
+    localError = ValidationError::kLedMode;
   }
 
   if (localError == ValidationError::kNone) {
@@ -102,6 +105,7 @@ const char* validationErrorName(ValidationError error) {
     case ValidationError::kSize:         return "tamano incorrecto";
     case ValidationError::kCrc:          return "CRC incorrecto";
     case ValidationError::kLinkMode:     return "modo de enlace invalido";
+    case ValidationError::kLedMode:      return "modo de control de LEDs invalido";
     case ValidationError::kDccBase:      return "direccion DCC base fuera de rango";
     case ValidationError::kRootMac:      return "MAC del nodo root invalida";
     case ValidationError::kFirstChannel: return "ID de primer canal fuera de rango";

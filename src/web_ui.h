@@ -63,6 +63,8 @@ button.danger{background:var(--err);color:#fff}
 pre{white-space:pre-wrap;font-size:.78rem;margin:8px 0 0;color:var(--muted)}
 details{margin-top:10px}
 summary{cursor:pointer;font-size:.86rem}
+.filerow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.filerow input[type=file]{flex:1 1 220px;color:var(--fg);font:inherit}
 </style>
 </head>
 <body>
@@ -85,6 +87,14 @@ summary{cursor:pointer;font-size:.86rem}
 
   <section>
     <h2>Configuración</h2>
+    <h3>Control de LEDs</h3>
+    <div class="modes">
+      <label class="check"><input type="radio" name="ledmode" id="ledDirect" value="0"> LEDs directos (CN_LED1..8 por GPIO)</label>
+      <label class="check"><input type="radio" name="ledmode" id="ledWs2812" value="1"> Tira WS2812B (8 LEDs en GPIO1)</label>
+    </div>
+    <p class="hint" id="ledModeHint"></p>
+
+    <h3>Modo de enlace</h3>
     <div class="modes">
       <label class="check"><input type="radio" name="mode" id="modeDcc" value="0"> Modo DCC</label>
       <label class="check"><input type="radio" name="mode" id="modeEspNow" value="1"> Modo ESP-NOW (nodo hijo)</label>
@@ -117,10 +127,21 @@ summary{cursor:pointer;font-size:.86rem}
     </div>
     <p id="msg" class="msg"></p>
   </section>
+
+  <section>
+    <h2>Actualización de firmware (OTA)</h2>
+    <p class="hint">Selecciona el archivo firmware.bin compilado (p. ej. .pio/build/esp32c3/firmware.bin). La imagen se instala en la partición OTA y el dispositivo se reinicia. No desconectes la alimentación durante el proceso.</p>
+    <div class="filerow">
+      <input type="file" id="otaFile" accept=".bin,application/octet-stream">
+      <button id="otaBtn" class="primary">Actualizar firmware</button>
+    </div>
+    <p id="otaMsg" class="msg"></p>
+  </section>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
 let formLoaded = false;
+let otaUploading = false;
 
 function buildChannelCards() {
   const live = $('channels');
@@ -163,6 +184,13 @@ function buildChannelCards() {
   });
 }
 
+function updateLedModeUI() {
+  const direct = $('ledDirect').checked;
+  $('ledModeHint').textContent = direct
+    ? 'Salidas directas CN_LED1..CN_LED8 (MOSFET low-side en GPIO). Cada canal enciende su LED.'
+    : 'Tira WS2812B de 8 LEDs en GPIO1: el canal i controla el LED i en blanco fijo. Las salidas MOSFET directas quedan desactivadas.';
+}
+
 function updateModeUI() {
   const isDcc = $('modeDcc').checked;
   $('dccFields').style.display = isDcc ? '' : 'none';
@@ -178,6 +206,9 @@ function updateModeUI() {
 
 function renderConfig(d) {
   const c = d.config;
+  $('ledDirect').checked = (c.ledMode === 0);
+  $('ledWs2812').checked = (c.ledMode === 1);
+  updateLedModeUI();
   $('modeDcc').checked = (c.linkMode === 0);
   $('modeEspNow').checked = (c.linkMode === 1);
   $('dccBase').value = c.dccBaseAddress;
@@ -205,6 +236,7 @@ function applyStatus(d) {
     ? 'DCC (base ' + c.dccBaseAddress + '..' + (c.dccBaseAddress + 7) + ')'
     : 'ESP-NOW hijo (root ' + (c.rootMac || 'sin MAC') + ', IDs ' + c.firstChannelId + '..' + (c.firstChannelId + 7) + ')';
   $('comms').innerHTML =
+    `<div class="kv"><span>Control de LEDs</span><span>${c.ledMode === 0 ? 'Directo (8 GPIO)' : 'Tira WS2812B (GPIO1)'}</span></div>` +
     `<div class="kv"><span>Modo de enlace</span><span>${modeText}</span></div>` +
     `<div class="kv"><span>DCC</span><span>${dcc.enabled ? (dcc.signal ? 'Activo (señal OK)' : 'Habilitado, sin señal') : 'Desactivado'}</span></div>` +
     `<div class="kv"><span>DCC paquetes / errores</span><span>${dcc.packets} / ${dcc.errors}</span></div>` +
@@ -232,6 +264,7 @@ function setMsg(text, cls) {
 }
 
 async function refreshStatus() {
+  if (otaUploading) return;
   try {
     const res = await fetch('/api/status', { cache: 'no-store' });
     if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -250,8 +283,15 @@ async function testChannel(ch, state) {
   } catch (e) { /* la siguiente actualizacion mostrara el estado */ }
 }
 
+function setOtaMsg(text, cls) {
+  const el = $('otaMsg');
+  el.textContent = text;
+  el.className = 'msg ' + (cls || '');
+}
+
 function collectConfig() {
   const p = new URLSearchParams();
+  p.set('ledmode', $('ledWs2812').checked ? '1' : '0');
   p.set('mode', $('modeEspNow').checked ? '1' : '0');
   p.set('base', $('dccBase').value);
   p.set('rootmac', $('rootMac').value.trim());
@@ -317,10 +357,41 @@ $('rebootBtn').addEventListener('click', async () => {
   $(id).addEventListener('input', updateModeUI);
   $(id).addEventListener('change', updateModeUI);
 });
+['ledDirect', 'ledWs2812'].forEach((id) => {
+  $(id).addEventListener('change', updateLedModeUI);
+});
+
+$('otaBtn').addEventListener('click', async () => {
+  const file = $('otaFile').files[0];
+  if (!file) {
+    setOtaMsg('Selecciona un archivo firmware.bin.', 'err');
+    return;
+  }
+  if (!confirm('¿Actualizar el firmware con "' + file.name + '"? El dispositivo se reiniciará.')) return;
+  const fd = new FormData();
+  fd.append('firmware', file, file.name);
+  otaUploading = true;
+  setOtaMsg('Subiendo firmware… no desconectes la alimentación.', '');
+  try {
+    const res = await fetch('/api/ota', { method: 'POST', body: fd });
+    const d = await res.json();
+    if (res.ok && d.ok) {
+      setOtaMsg('Firmware actualizado. Reiniciando…', 'ok');
+      $('conn').textContent = 'Reiniciando…';
+      $('conn').className = 'pill';
+    } else {
+      otaUploading = false;
+      setOtaMsg('Error: ' + (d.error || 'actualización fallida'), 'err');
+    }
+  } catch (e) {
+    otaUploading = false;
+    setOtaMsg('Error de comunicación con el dispositivo.', 'err');
+  }
+});
 
 buildChannelCards();
 refreshStatus();
-setInterval(refreshStatus, 2000);
+setInterval(() => { if (!otaUploading) refreshStatus(); }, 2000);
 </script>
 </body>
 </html>

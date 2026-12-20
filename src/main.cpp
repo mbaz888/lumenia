@@ -18,6 +18,7 @@
 #include "diagnostics.h"
 #include "espnow_manager.h"
 #include "hardware.h"
+#include "led_output.h"
 #include "lighting_manager.h"
 #include "web_server.h"
 
@@ -32,7 +33,6 @@ constexpr uint32_t kHeartbeatIntervalMs = 5000;
 AppFsm g_fsm;
 lighting::LightingManager g_lighting;
 commands::CommandQueue g_commands;
-uint8_t g_appliedOutputMask = 0;
 uint32_t g_lastHeartbeatMs = 0;
 uint32_t g_loopLastUs = 0;
 bool g_loopTimingStarted = false;
@@ -106,19 +106,8 @@ void logBootBanner() {
   Serial.println(F("--------------------------------------------------"));
 }
 
-// Traslada la mascara de salidas del LightingManager a los GPIO, escribiendo
-// solo los canales que han cambiado desde la ultima aplicacion.
-void applyLightingOutputs(uint8_t mask) {
-  if (mask == g_appliedOutputMask) return;
-  const uint8_t changed = static_cast<uint8_t>(mask ^ g_appliedOutputMask);
-  for (uint8_t ch = 0; ch < hardware::kChannelCount; ++ch) {
-    const uint8_t bit = static_cast<uint8_t>(1u << ch);
-    if ((changed & bit) != 0) {
-      hardware::setChannel(ch, (mask & bit) != 0);
-    }
-  }
-  g_appliedOutputMask = mask;
-}
+// La mascara de salidas del LightingManager se aplica a traves de led_output,
+// que selecciona la salida fisica (LEDs directos por GPIO o tira WS2812B).
 
 // Carga la configuracion y registra el resultado en diagnostico.
 // Devuelve true si la configuracion almacenada era invalida (requiere
@@ -214,7 +203,8 @@ void setup() {
 
   // Control de iluminacion: arranca con todos los canales apagados.
   g_lighting.begin(config_manager::data(), millis());
-  applyLightingOutputs(g_lighting.tick(millis()));
+  led_output::begin(config_manager::data());
+  led_output::applyMask(g_lighting.tick(millis()));
 
   // Transiciones iniciales de la maquina de estados.
   if (configRequested) {
@@ -274,7 +264,7 @@ void loop() {
 #if defined(LIGHTING_BENCH_TEST)
   bench_test::tick(g_lighting, now);
 #endif
-  applyLightingOutputs(g_lighting.tick(now));
+  led_output::applyMask(g_lighting.tick(now));
 
   // Estado RECOVERY: los valores predeterminados ya estan en RAM; se
   // registra la recuperacion y se pasa a funcionamiento normal.
