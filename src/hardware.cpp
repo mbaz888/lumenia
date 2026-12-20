@@ -12,12 +12,13 @@ void begin() {
   // Nota: en arduino-esp32 3.x digitalWrite() exige que el pin ya sea GPIO
   // (pinMode primero). pinMode(OUTPUT) deja el registro de salida a 0.
 
-  // Indicador rojo apagado (activo a nivel bajo -> HIGH). El nivel bajo
-  // transitorio hasta setStatusLed(false) dura microsegundos.
+  // Indicador rojo en GPIO8 apagado (activo a nivel bajo -> HIGH). GPIO8 es
+  // strapping: un pull-up externo 10k a 3V3 garantiza nivel alto en reset.
   pinMode(kStatusLedPin, OUTPUT);
   setStatusLed(false);
 
   // Canales apagados (activo a nivel alto -> LOW): sin transitorio visible.
+  // Todos los pines de canal son no-strapping.
   for (uint8_t i = 0; i < kChannelCount; ++i) {
     pinMode(kChannelPins[i], OUTPUT);
   }
@@ -28,6 +29,10 @@ void begin() {
 
   // Entrada DCC desde el optoacoplador TLP2361 (alimentado a 3V3).
   pinMode(kDccInputPin, INPUT);
+
+  // GPIO2 (WS2812B) no se configura aqui: en modo directo queda como entrada
+  // de alta impedancia y el pull-up externo 10k a 3V3 lo mantiene alto en
+  // reset (strapping). GPIO9 queda reservado para el boton BOOT.
 }
 
 void setChannel(uint8_t channel, bool on) {

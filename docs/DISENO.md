@@ -5,32 +5,38 @@ Documento vivo con las decisiones técnicas adoptadas. Se amplía en cada hito.
 ## 1. Hardware y asignación de GPIO
 
 Board: **ESP32C3-SUPERMINI M** (4 MB flash, USB CDC en GPIO18/19).
-Esquemático: `HW/Schematic_DCC_decoder_LEDs_ESP32.png`.
+Esquemático: `HW/Sch_LumenVia.png` (revisión 1.0: ULN2803A en las 8 salidas,
+TLP2361 en DCC y asignación de GPIO sin pines de strapping en los canales;
+machea con la tabla de abajo).
 
-| Pin | GPIO | Función firmware | Notas |
-|-----|------|------------------|-------|
-| - | GPIO1 | WS2812B datos (modo tira) | Libre, no strapping; en modo directo no se usa |
-| 1 | GPIO5 | CN_LED2 (canal 2) | Cruce de pares compensado en firmware |
-| 2 | GPIO6 | CN_LED1 (canal 1) | |
-| 3 | GPIO7 | CN_LED4 (canal 4) | |
-| 4 | GPIO8 | CN_LED3 (canal 3) | Strapping |
-| 5 | GPIO9 | CN_LED6 (canal 6) | Strapping |
-| 6 | GPIO10 | CN_LED5 (canal 5) | |
-| 7 | GPIO20 | CN_LED8 (canal 8) | UART0 RX (no se usa UART0) |
-| 8 | GPIO21 | CN_LED7 (canal 7) | UART0 TX (no se usa UART0) |
-| 9 | GPIO0 | LED indicador rojo | Activo a nivel bajo (sink) |
-| 10, 11 | GPIO1, GPIO2 | No conectados | GPIO2 = strapping |
-| 12 | GPIO3 | Pulsador SW1 | A GND, pull-up interno, activo bajo |
-| 13 | GPIO4 | DCC_IN | Salida del optoacoplador TLP2361 (3,3 V) |
-| 14 | 3V3 | V33 | Alimentación del optoacoplador y circuito de entrada |
-| 15 | GND | GND | |
-| 16 | 5V | +5V | 78M05 desde VIN_12V |
+| GPIO | Función firmware | Notas |
+|------|------------------|-------|
+| GPIO0 | CN_LED1 (canal 1) | No strapping |
+| GPIO1 | CN_LED2 (canal 2) | No strapping |
+| GPIO2 | WS2812B datos (modo tira) | Strapping: pull-up externo 10k a 3V3 |
+| GPIO3 | Pulsador SW1 | A GND, pull-up interno, activo bajo |
+| GPIO4 | DCC_IN | Salida del optoacoplador TLP2361 (3,3 V) |
+| GPIO5 | CN_LED3 (canal 3) | No strapping |
+| GPIO6 | CN_LED4 (canal 4) | No strapping |
+| GPIO7 | CN_LED5 (canal 5) | No strapping |
+| GPIO8 | LED indicador rojo | Strapping: activo bajo + pull-up externo 10k a 3V3 |
+| GPIO9 | Reservado para BOOT de la placa | Strapping; no se usa en firmware |
+| GPIO10 | CN_LED6 (canal 6) | Strapping JTAG solo si se graba EFUSE_STRAP_JTAG_SEL |
+| GPIO20 | CN_LED7 (canal 7) | UART0 RX (no se usa UART0) |
+| GPIO21 | CN_LED8 (canal 8) | UART0 TX (no se usa; el log ROM puede dar un parpadeo breve) |
+| 3V3 | V33 | Alimentación del optoacoplador y circuito de entrada |
+| GND | GND | Común con 12 V y 5 V |
+| 5V | +5V | 78M05 desde VIN_12V |
 
-Polaridad de salidas LED: N-MOS low-side; **GPIO HIGH = LED encendido**
-(confirmado D1: el LED se alimenta desde +5 V y CN_LEDx pin 1 hunde corriente).
+Polaridad de salidas LED: MOSFET N low-side o ULN2803 open-collector;
+**GPIO HIGH = LED encendido** (confirmado D1: el LED se alimenta desde la
+tensión positiva y CN_LEDx pin 1 hunde corriente). Con ULN2803 la entrada
+lleva ~10 kΩ a GND, así que en reset los canales quedan apagados; por eso los
+8 canales están en pines no-strapping. COM del ULN2803 a la tensión de la
+carga (12 V o 5 V, nunca inferior a la de los LEDs).
 
-Mapeo lógico: índice 0..7 = canal 1..8 = CN_LED1..CN_LED8. Tabla en
-`include/hardware.h` (`kChannelPins`).
+Mapeo lógico: índice 0..7 = canal 1..8 = CN_LED1..CN_LED8, directo (sin cruce).
+Tabla en `include/hardware.h` (`kChannelPins`).
 
 ## 2. Configuración persistente (`lib/ilum_config`, `src/config_manager`)
 

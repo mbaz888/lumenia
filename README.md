@@ -31,14 +31,16 @@ web por WiFi, salida directa o tira WS2812B y actualización OTA.
 ## Hardware
 
 - Placa: ESP32-C3 SuperMini (4 MB flash, USB CDC en GPIO18/19).
-- Esquemático: `HW/Schematic_DCC_decoder_LEDs_ESP32.png`.
+- Esquemático: `HW/Sch_LumenVia.png`.
 - Entrada DCC: optoacoplador TLP2361 (3,3 V) a GPIO4.
 - Pulsador de configuración: SW1 a GND en GPIO3 (activo bajo, pull-up interno).
-- Salidas LED: MOSFET N low-side en GPIO5,6,7,8,9,10,20,21 con cruce de pares
-  compensado en firmware (ver tabla GPIO en `docs/DISENO.md`). LED indicador
-  rojo en GPIO0 (activo bajo).
-- Tira WS2812B (modo tira): línea de datos en GPIO1 (libre, no strapping),
-  8 LEDs (canal i = LED i). En modo directo GPIO1 no se usa.
+- Salidas LED (MOSFET N low-side o ULN2803 open-collector, activo a nivel alto):
+  CN_LED1..8 en GPIO0, 1, 5, 6, 7, 10, 20, 21 (todos no-strapping; ver tabla
+  GPIO en `docs/DISENO.md`). LED indicador rojo en GPIO8 (activo bajo, con
+  pull-up externo 10k a 3V3 por ser pin de strapping).
+- Tira WS2812B (modo tira): línea de datos en GPIO2 (strapping, requiere
+  pull-up externo 10k a 3V3), 8 LEDs (canal i = LED i). En modo directo GPIO2
+  no se usa. GPIO9 queda reservado para el botón BOOT.
 - Alimentación: 12 V en `CN_12V` → 78M05 → +5 V → placa.
 
 ## Estructura del proyecto
