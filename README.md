@@ -125,8 +125,36 @@ Malla en estrella root ↔ nodos hijos (trama de 12 bytes, CRC-16): `SET_CHANNEL
 `HEARTBEAT` (latido del hijo cada 5 s). Detalle completo en
 [`docs/PROTOCOLO.md`](docs/PROTOCOLO.md).
 
+## Grabar desde GitHub Pages (ESP Web Tools, Chrome/Edge)
+
+El repositorio incluye una página de grabación por navegador en `docs/`:
+
+- `docs/index.html`: botón ESP Web Tools (`esp-web-tools@10.5.2`) con
+  instrucciones.
+- `docs/manifest.json`: manifiesto para `ESP32-C3` con la imagen combinada en
+  la dirección `0`.
+- `docs/firmware/lumenvia-esp32c3.factory.bin`: imagen factory generada desde
+  `pio run -e esp32c3` (bootloader + particiones + `boot_app0` + aplicación).
+- `tools/build_webflash.sh`: recompila y regenera el artefacto tras cambios de
+  firmware (actualizar también `version` en `docs/manifest.json`).
+
+Pasos (una sola vez):
+
+1. Subir el repositorio a GitHub (rama `main`) y acceder a
+   **Settings → Pages → Build and deployment**.
+2. Elegir **Deploy from a branch**, rama `main`, carpeta `/docs` y guardar.
+3. En 1–2 minutos la página queda en
+   `https://<usuario>.github.io/<repo>/` (HTTPS obligatorio para Web Serial).
+
+Para grabar: abrir esa URL en Chrome o Edge de escritorio, conectar la placa por
+USB, pulsar **Conectar y grabar ESP32-C3** y seleccionar el puerto serie. Si no
+detecta la placa, mantener pulsado BOOT (GPIO9) al conectar el USB y soltarlo
+tras iniciar la grabación. La grabación reemplaza el firmware y puede borrar la
+configuración NVS (valores por defecto: modo DCC, LEDs directos).
+
 ## Documentación
 
+- [`docs/index.html`](docs/index.html): página de grabación web (GitHub Pages).
 - [`docs/DISENO.md`](docs/DISENO.md): arquitectura, GPIO, configuración NVS,
   FSM, DCC, ESP-NOW, web, robustez y herramientas.
 - [`docs/PROTOCOLO.md`](docs/PROTOCOLO.md): protocolo ESP-NOW v2 root ↔ nodo hijo.
