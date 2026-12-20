@@ -125,39 +125,33 @@ Malla en estrella root ↔ nodos hijos (trama de 12 bytes, CRC-16): `SET_CHANNEL
 `HEARTBEAT` (latido del hijo cada 5 s). Detalle completo en
 [`docs/PROTOCOLO.md`](docs/PROTOCOLO.md).
 
-## Grabar desde GitHub Pages (ESP Web Tools, Chrome/Edge)
+## Grabar el firmware desde el navegador (ESP Web Tools)
 
-El repositorio incluye una página de grabación por navegador en `docs/`:
+Puedes grabar la placa sin instalar herramientas, directamente desde Chrome o
+Edge de escritorio:
 
-- `docs/index.html`: botón ESP Web Tools (`esp-web-tools@10.5.2`) con
-  instrucciones.
-- `docs/manifest.json`: manifiesto para `ESP32-C3` con la imagen combinada en
-  la dirección `0`.
-- `docs/firmware/lumenvia-esp32c3.factory.bin`: imagen factory generada desde
-  `pio run -e esp32c3` (bootloader + particiones + `boot_app0` + aplicación).
-- `tools/build_webflash.sh`: recompila y regenera el artefacto tras cambios de
-  firmware (actualizar también `version` en `docs/manifest.json`).
+**https://mbaz888.github.io/lumenvia/**
 
-Pasos (una sola vez):
+1. Conecta la placa ESP32-C3 SuperMini por USB a un ordenador con Chrome o
+   Edge (Web Serial no está disponible en móviles).
+2. Abre la página y pulsa **Conectar y grabar ESP32-C3**.
+3. Selecciona el puerto serie de la placa (`USB JTAG/serial debug unit`,
+   `COMx` o `/dev/ttyACM0`) y confirma la instalación.
+4. Si no detecta la placa, mantén pulsado **BOOT (GPIO9)** al conectar el USB
+   y suéltalo tras iniciar la grabación.
+5. La grabación reemplaza el firmware completo y puede borrar la configuración
+   guardada (la placa arranca con los valores por defecto: modo DCC, LEDs
+   directos). Al terminar, la placa reinicia en modo normal.
+6. Para configurarla, mantén pulsado **SW1** al reiniciar, conéctate a la WiFi
+   `ILUM-XXXX` (clave `ilum1234`) y abre `http://192.168.4.1`.
 
-1. Subir el repositorio a GitHub (rama `main`) y acceder a
-   **Settings → Pages → Build and deployment**.
-2. Elegir **Deploy from a branch**, rama `main`, carpeta `/docs` y guardar.
-3. En 1–2 minutos la página queda en
-   `https://<usuario>.github.io/<repo>/` (HTTPS obligatorio para Web Serial).
-
-Para grabar: abrir esa URL en Chrome o Edge de escritorio, conectar la placa por
-USB, pulsar **Conectar y grabar ESP32-C3** y seleccionar el puerto serie. Si no
-detecta la placa, mantener pulsado BOOT (GPIO9) al conectar el USB y soltarlo
-tras iniciar la grabación. La grabación reemplaza el firmware y puede borrar la
-configuración NVS (valores por defecto: modo DCC, LEDs directos).
+En Linux el usuario debe pertenecer al grupo `dialout`.
 
 ## Documentación
 
-- [`docs/index.html`](docs/index.html): página de grabación web (GitHub Pages).
 - [`docs/DISENO.md`](docs/DISENO.md): arquitectura, GPIO, configuración NVS,
   FSM, DCC, ESP-NOW, web, robustez y herramientas.
 - [`docs/PROTOCOLO.md`](docs/PROTOCOLO.md): protocolo ESP-NOW v2 root ↔ nodo hijo.
 - [`docs/VALIDACION.md`](docs/VALIDACION.md): procedimiento y matriz de pruebas
-  en placa (T1–T26) incluida la prueba de larga duración.
+  en placa (T1–T32) incluida la prueba de larga duración.
 - [`CLAUDE.md`](CLAUDE.md): especificación del proyecto y estado del repositorio.
