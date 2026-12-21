@@ -39,7 +39,7 @@ web por WiFi, salida directa o tira WS2812B y actualización OTA.
 ## Hardware
 
 - Placa: ESP32-C3 SuperMini (4 MB flash, USB CDC en GPIO18/19).
-- Esquemático: `HW/Sch_Lumenia.png`.
+- Esquemático: `HW/Sch_lumenia.png`.
 - Entrada DCC: optoacoplador TLP2361 (3,3 V) a GPIO4.
 - Pulsador de configuración: SW1 a GND en GPIO3 (activo bajo, pull-up interno).
 - Salidas LED (MOSFET N low-side o ULN2803 open-collector, activo a nivel alto):
