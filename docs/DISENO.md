@@ -1,11 +1,11 @@
-# LumenVía — Diseño del firmware (ESP32-C3 SuperMini)
+# Lumenia — Diseño del firmware (ESP32-C3 SuperMini)
 
 Documento vivo con las decisiones técnicas adoptadas. Se amplía en cada hito.
 
 ## 1. Hardware y asignación de GPIO
 
 Board: **ESP32C3-SUPERMINI M** (4 MB flash, USB CDC en GPIO18/19).
-Esquemático: `HW/Sch_LumenVia.png` (revisión 1.0: ULN2803A en las 8 salidas,
+Esquemático: `HW/Sch_Lumenia.png` (revisión 1.0: ULN2803A en las 8 salidas,
 TLP2361 en DCC y asignación de GPIO sin pines de strapping en los canales;
 machea con la tabla de abajo).
 

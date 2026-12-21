@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Regenera el artefacto para grabar desde GitHub Pages con ESP Web Tools.
 # Compila el entorno de produccion y copia la imagen combinada (factory) a
-# docs/firmware/lumenvia-esp32c3.factory.bin (referenciada por docs/manifest.json).
+# docs/firmware/lumenia-esp32c3.factory.bin (referenciada por docs/manifest.json).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 PIO="${PIO:-$HOME/.platformio/penv/bin/pio}"
-TARGET="docs/firmware/lumenvia-esp32c3.factory.bin"
+TARGET="docs/firmware/lumenia-esp32c3.factory.bin"
 MAX_SIZE=$((0x140000))  # tamano de la particion OTA de la aplicacion
 
 "$PIO" run -e esp32c3

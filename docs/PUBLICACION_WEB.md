@@ -6,16 +6,16 @@ están en `README.md` y en la propia página `docs/index.html`.
 
 ## URL publicada
 
-`https://mbaz888.github.io/lumenvia/` (rama `main`, carpeta `/docs`).
+`https://mbaz888.github.io/lumenia/` (rama `main`, carpeta `/docs`).
 
 ## Ficheros implicados
 
 - `docs/index.html`: página con el botón `esp-web-install-button`
   (`esp-web-tools@10.5.2` cargado desde `unpkg.com`) e instrucciones.
 - `docs/manifest.json`: manifiesto ESP Web Tools (`chipFamily: ESP32-C3`,
-  versión, parte `firmware/lumenvia-esp32c3.factory.bin` en `offset: 0`,
+  versión, parte `firmware/lumenia-esp32c3.factory.bin` en `offset: 0`,
   `new_install_prompt_erase: true`).
-- `docs/firmware/lumenvia-esp32c3.factory.bin`: imagen combinada de
+- `docs/firmware/lumenia-esp32c3.factory.bin`: imagen combinada de
   producción (bootloader en 0x0, particiones en 0x8000, `boot_app0` en 0xE000,
   aplicación en 0x10000).
 - `docs/.nojekyll`: evita el procesado Jekyll de GitHub Pages.
@@ -57,4 +57,4 @@ están en `README.md` y en la propia página `docs/index.html`.
 - Si en el futuro la imagen supera 1280 KB habrá que cambiar la tabla de
   particiones o usar varios `parts` en el manifiesto.
 - Comprobar tras cada publicación que responden con 200:
-  `/`, `/manifest.json` y `/firmware/lumenvia-esp32c3.factory.bin`.
+  `/`, `/manifest.json` y `/firmware/lumenia-esp32c3.factory.bin`.

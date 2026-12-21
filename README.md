@@ -1,6 +1,6 @@
-# LumenVía — Iluminación ferroviaria (ESP32-C3 SuperMini)
+# Lumenia — Iluminación ferroviaria (ESP32-C3 SuperMini)
 
-**LumenVía** es un firmware para controlar 8 canales de iluminación LED
+**Lumenia** es un firmware para controlar 8 canales de iluminación LED
 (edificios de una maqueta ferroviaria H0) mediante **DCC** o mediante
 **ESP-NOW** como nodo hijo de una malla en estrella, con modo de configuración
 web por WiFi, salida directa o tira WS2812B y actualización OTA.
@@ -39,7 +39,7 @@ web por WiFi, salida directa o tira WS2812B y actualización OTA.
 ## Hardware
 
 - Placa: ESP32-C3 SuperMini (4 MB flash, USB CDC en GPIO18/19).
-- Esquemático: `HW/Sch_LumenVia.png`.
+- Esquemático: `HW/Sch_Lumenia.png`.
 - Entrada DCC: optoacoplador TLP2361 (3,3 V) a GPIO4.
 - Pulsador de configuración: SW1 a GND en GPIO3 (activo bajo, pull-up interno).
 - Salidas LED (MOSFET N low-side o ULN2803 open-collector, activo a nivel alto):
@@ -146,7 +146,7 @@ secuencia), `ANNOUNCE` (registro del hijo), `GET_INFO` (root → hijos) y
 Puedes grabar la placa sin instalar herramientas, directamente desde Chrome o
 Edge de escritorio:
 
-**https://mbaz888.github.io/lumenvia/**
+**https://mbaz888.github.io/lumenia/**
 
 1. Conecta la placa ESP32-C3 SuperMini por USB a un ordenador con Chrome o
    Edge (Web Serial no está disponible en móviles).

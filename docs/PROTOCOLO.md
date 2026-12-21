@@ -1,4 +1,4 @@
-# LumenVía — Protocolo ESP-NOW (malla en estrella root ↔ nodos hijos, v2)
+# Lumenia — Protocolo ESP-NOW (malla en estrella root ↔ nodos hijos, v2)
 
 Protocolo binario compacto y extensible entre el **nodo root** (controlador
 central de la maqueta) y los **nodos hijos** de iluminación como este

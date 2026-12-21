@@ -1,4 +1,4 @@
-# LumenVía — Validación en placa (ESP32-C3 SuperMini)
+# Lumenia — Validación en placa (ESP32-C3 SuperMini)
 
 Procedimiento para las fases de integración (H6) y validación (Fase 6 / H7).
 Marcar cada prueba como OK / FALLO con observaciones.
@@ -11,7 +11,7 @@ Marcar cada prueba como OK / FALLO con observaciones.
 - Cable USB-C (consola USB CDC a 115200 baudios, GPIO18/19).
 - Emisor de pruebas: segundo ESP32 con `examples/espnow_sender/` o el
   dispositivo de control real de la maqueta.
-- Comandos (desde `control_ESP32C3/`):
+- Comandos (desde `Lumenia/`):
 
 ```bash
 # Firmware de produccion
