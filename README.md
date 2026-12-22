@@ -1,6 +1,6 @@
 # Lumenia — Iluminación edificios maqueta ferroviaria
 
-**Lumenia** este proyecto permite controlar hasta 8 canales de iluminación LED
+**Lumenia** : este proyecto permite controlar hasta 8 canales de iluminación LED
 para edificios de una maqueta ferroviaria H0, mediante **DCC** o mediante
 **ESP-NOW** en una malla en estrella. Dispone de un modo de configuración
 web por WiFi. La salidas controlan hasta 8 LEDs individuales o una tira WS2812B.
