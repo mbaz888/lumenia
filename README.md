@@ -7,29 +7,26 @@ web por WiFi, salida directa o tira WS2812B y actualización OTA.
 
 ## Características
 
-- 8 canales independientes con estados OFF / ON / BLINK (no bloqueante con
-  `millis()`), comportamiento fijo o parpadeo y periodo configurables por canal.
+- 8 canales independientes con estados OFF / ON / BLINK, comportamiento fijo o parpadeo y periodo configurables por canal.
 - **Brillo 0–100 % por canal** y **fader** lineal entre ON/OFF y cambios de
   brillo (tiempo configurable por canal, por defecto 1 s, 0 = instantáneo).
-- **Secuencias de iluminación** cíclicas de hasta 10 pasos de 30 s para
-  simular las estancias de un edificio: cada paso define por canal apagado,
-  encendido, flash tipo TV o parpadeo de fluorescente averiada. Editor en la
-  web (persistido en NVS) y control por ESP-NOW.
-- **Modos de control de LEDs** (seleccionables en la web):
-  - **Directo**: 8 salidas GPIO (MOSFET low-side o ULN2803, CN_LED1..CN_LED8)
+- **Secuencias de iluminación** cíclicas de hasta 10 pasos de 30s para
+  simular la iluminación de las estancias de un edificio: cada paso define por canal apagado,
+  encendido, flash tipo TV o parpadeo de fluorescente averiada. 
+- **Modos de control de LEDs** :
+  - **Directo**: 8 salidas GPIO (ULN2803, CN_LED1..CN_LED8)
     con PWM por software a 200 Hz para el brillo.
-  - **WS2812B**: tira de 8 LEDs en GPIO2 (un LED por canal, blanco fijo con
-    brillo).
+  - **WS2812B**: tira de 8 LEDs.
 - **Modos de enlace excluyentes**:
-  - **DCC**: una dirección base; los canales 1..8 usan `base .. base+7`
+  - **DCC**: Se define una dirección base; los canales 1..8 usan `base .. base+7`
     (accesorios básicos 1..2044, decodificación con NmraDcc).
-  - **ESP-NOW (nodo hijo)**: malla en estrella con un nodo root; el hijo conoce
+  - **ESP-NOW (nodo hijo)**: malla en estrella con un nodo root; cada nodo hijo conoce
     la MAC del root, se registra al arrancar, envía latidos (HEARTBEAT) y
     atiende los IDs globales `firstChannelId .. firstChannelId+7`.
 - **Modo configuración web**: punto de acceso WiFi propio sin Internet, página
-  móvil para ver los LED, pruebas manuales, configuración, guardar, restaurar
+  Web para monitorizar LED, pruebas manuales, configuración, guardar, restaurar
   valores por defecto y reiniciar.
-- **Programación OTA**: actualización de firmware subiendo `firmware.bin` desde
+- **Programación OTA**: actualización de firmware desde
   la propia página de configuración (particiones OTA app0/app1 de 1280 KB).
 - Configuración persistente en NVS con CRC-32, valores por defecto y
   recuperación ante configuración inválida.
@@ -42,12 +39,12 @@ web por WiFi, salida directa o tira WS2812B y actualización OTA.
 - Esquemático: `HW/Sch_lumenia.png`.
 - Entrada DCC: optoacoplador TLP2361 (3,3 V) a GPIO4.
 - Pulsador de configuración: SW1 a GND en GPIO3 (activo bajo, pull-up interno).
-- Salidas LED (MOSFET N low-side o ULN2803 open-collector, activo a nivel alto):
+- Salidas LED (ULN2803 open-collector, activo a nivel alto):
   CN_LED1..8 en GPIO0, 1, 5, 6, 7, 10, 20, 21 (todos no-strapping; ver tabla
-  GPIO en `docs/DISENO.md`). LED indicador rojo en GPIO8 (activo bajo, con
+  GPIO en `docs/DISENO.md`). LED indicador en GPIO8 (activo bajo, con
   pull-up externo 10k a 3V3 por ser pin de strapping).
 - Tira WS2812B (modo tira): línea de datos en GPIO2 (strapping, requiere
-  pull-up externo 10k a 3V3), 8 LEDs (canal i = LED i). En modo directo GPIO2
+  pull-up externo 10k a 3V3), 8 LEDs. En modo directo GPIO2
   no se usa. GPIO9 queda reservado para el botón BOOT.
 - Alimentación: 12 V en `CN_12V` → 78M05 → +5 V → placa.
 
@@ -110,15 +107,13 @@ apagados.
 2. Conectar el móvil/PC al WiFi **`ILUM-XXXX`** (XXXX = últimos hex de la MAC)
    con contraseña **`ilum1234`**.
 3. Abrir **http://192.168.4.1**.
-4. Desde la página: ver estado de los LED, probar ON/OFF/BLINK y mover el
+4. Desde la página se puede ver estado de los LED, probar ON/OFF/BLINK y mover el
    deslizador de brillo (0–100 %), editar y probar la secuencia de iluminación
    (hasta 10 pasos × 8 canales), elegir el modo de control de LEDs (directo o
    tira WS2812B), elegir modo de enlace (DCC o ESP-NOW nodo hijo), configurar
    dirección base o MAC del root + primer ID de canal, comportamiento, periodo
    y tiempo de fader por canal, guardar, restaurar valores por defecto o
    reiniciar (salir de CONFIG).
-
-En modo CONFIG la recepción DCC y ESP-NOW sigue activa (mismo canal de radio 1).
 
 ### Actualización OTA
 
