@@ -1,4 +1,4 @@
-# Lumenia — Iluminación edificios maqueta ferroviaria(ESP32-C3)
+# Lumenia — Iluminación edificios maqueta ferroviaria
 
 **Lumenia** este proyecto permite controlar hasta 8 canales de iluminación LED
 para edificios de una maqueta ferroviaria H0, mediante **DCC** o mediante
