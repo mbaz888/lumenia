@@ -1,9 +1,10 @@
-# Lumenia — Iluminación ferroviaria (ESP32-C3 SuperMini)
+# Lumenia — Iluminación edificios maqueta ferroviaria(ESP32-C3)
 
-**Lumenia** es un firmware para controlar 8 canales de iluminación LED
-(edificios de una maqueta ferroviaria H0) mediante **DCC** o mediante
-**ESP-NOW** como nodo hijo de una malla en estrella, con modo de configuración
-web por WiFi, salida directa o tira WS2812B y actualización OTA.
+**Lumenia** este proyecto permite controlar hasta 8 canales de iluminación LED
+para edificios de una maqueta ferroviaria H0, mediante **DCC** o mediante
+**ESP-NOW** en una malla en estrella. Dispone de un modo de configuración
+web por WiFi. La salidas controlan hasta 8 LEDs individuales o una tira WS2812B.
+Incluye actualización OTA.
 
 ## Características
 
@@ -11,14 +12,14 @@ web por WiFi, salida directa o tira WS2812B y actualización OTA.
 - **Brillo 0–100 % por canal** y **fader** lineal entre ON/OFF y cambios de
   brillo (tiempo configurable por canal, por defecto 1 s, 0 = instantáneo).
 - **Secuencias de iluminación** cíclicas de hasta 10 pasos de 30s para
-  simular la iluminación de las estancias de un edificio: cada paso define por canal apagado,
+  simular la iluminación de las estancias de un edificio, cada paso define por canal: apagado,
   encendido, flash tipo TV o parpadeo de fluorescente averiada. 
 - **Modos de control de LEDs** :
   - **Directo**: 8 salidas GPIO (ULN2803, CN_LED1..CN_LED8)
     con PWM por software a 200 Hz para el brillo.
-  - **WS2812B**: tira de 8 LEDs.
+  - **WS2812B**: tira de hasta 8 LEDs.
 - **Modos de enlace excluyentes**:
-  - **DCC**: Se define una dirección base; los canales 1..8 usan `base .. base+7`
+  - **DCC**: Se define una dirección base de accesorio para control; los canales 1..8 usan `base .. base+7`
     (accesorios básicos 1..2044, decodificación con NmraDcc).
   - **ESP-NOW (nodo hijo)**: malla en estrella con un nodo root; cada nodo hijo conoce
     la MAC del root, se registra al arrancar, envía latidos (HEARTBEAT) y
@@ -43,7 +44,7 @@ web por WiFi, salida directa o tira WS2812B y actualización OTA.
   CN_LED1..8 en GPIO0, 1, 5, 6, 7, 10, 20, 21 (todos no-strapping; ver tabla
   GPIO en `docs/DISENO.md`). LED indicador en GPIO8 (activo bajo, con
   pull-up externo 10k a 3V3 por ser pin de strapping).
-- Tira WS2812B (modo tira): línea de datos en GPIO2 (strapping, requiere
+- Control WS2812B: línea de datos en GPIO2 (strapping, requiere
   pull-up externo 10k a 3V3), 8 LEDs. En modo directo GPIO2
   no se usa. GPIO9 queda reservado para el botón BOOT.
 - Alimentación: 12 V en `CN_12V` → 78M05 → +5 V → placa.
@@ -100,7 +101,7 @@ Sin pulsar SW1 al encender, el dispositivo entra en modo `NORMAL` y solo
 atiende el modo de enlace configurado (DCC o ESP-NOW). Los LED arrancan
 apagados.
 
-### Modo configuración web
+### Modo configuración
 
 1. Mantener pulsado SW1 mientras se enciende o reinicia la placa. En serie
    aparece `[FSM] INIT -> CONFIG`.
